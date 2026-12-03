@@ -89,6 +89,10 @@ fn find_monospace() -> anyhow::Result<PathBuf> {
         "/usr/share/fonts/TTF/DejaVuSansMono.ttf",
         "/usr/share/fonts/dejavu-sans-mono-fonts/DejaVuSansMono.ttf",
         "/usr/share/fonts/truetype/liberation/LiberationMono-Regular.ttf",
+        // macOS (ohne fontconfig): Menlo ist die Standardschrift von Terminal.app
+        "/System/Library/Fonts/Menlo.ttc",
+        "/System/Library/Fonts/Monaco.ttf",
+        "/System/Library/Fonts/Supplemental/Courier New.ttf",
     ];
     FALLBACKS
         .iter()
