@@ -1313,7 +1313,11 @@ impl ApplicationHandler<UserEvent> for App {
                     return;
                 }
                 let mods = input::mods(st.modifiers, st.altgr);
-                let action = input::key_name(&event).and_then(|k| self.keymap.lookup(&k, mods));
+                let action = if input::option_types_char(&event, st.modifiers) {
+                    None
+                } else {
+                    input::key_name(&event).and_then(|k| self.keymap.lookup(&k, mods))
+                };
                 log::debug!(
                     "Taste {:?} → {:?}, {mods:?} → {action:?}",
                     event.logical_key,

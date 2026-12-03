@@ -40,7 +40,7 @@ xattr -dr com.apple.quarantine /Applications/rTerm2.app
 Selbst bauen: `make bundle` → `target/rTerm2.app`, oder `make install-app` → `~/Applications`.
 
 Unterschiede zu Linux:
-- **Gleiche Tastenkürzel** wie unter Linux (Ctrl+Shift+…, nicht ⌘). Die Option-Taste erzeugt wie auf jedem Mac Sonderzeichen, `alt+…`-Kürzel greifen deshalb selten – Ctrl+Shift+H/J/K/L immer.
+- **Gleiche Tastenkürzel** wie unter Linux (Ctrl+Shift+…, nicht ⌘). Option + Zeichentaste tippt wie auf jedem Mac das Sonderzeichen (`~ | [ ] { } ≠ …`). Deshalb wechseln Alt+1 … Alt+9 auf dem Mac keine Tabs – dafür Ctrl+Tab / Ctrl+Shift+Tab, oder in der Config z. B. `select_tab_1 = "ctrl+1"` belegen. Option + Pfeiltasten wechseln weiterhin die Pane.
 - **Beenden** über das Schließen der letzten Pane bzw. des letzten Fensters (Ctrl+Shift+W, `exit`, roter Knopf); ⌘Q tut nichts.
 - **Keine PRIMARY-Auswahl:** Markieren kopiert nicht automatisch; Mittelklick fügt die Zwischenablage ein.
 - **Config** liegt wie unter Linux in `~/.config/rterm2/config.toml`. Standardschrift: Menlo.
