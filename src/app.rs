@@ -11,7 +11,7 @@ use alacritty_terminal::term::search::Match;
 use alacritty_terminal::term::TermMode;
 use arboard::Clipboard;
 use winit::application::ApplicationHandler;
-use winit::event::{ElementState, KeyEvent, MouseButton, MouseScrollDelta, WindowEvent};
+use winit::event::{ElementState, Ime, KeyEvent, MouseButton, MouseScrollDelta, WindowEvent};
 use winit::event_loop::{ActiveEventLoop, EventLoopProxy};
 use winit::keyboard::{Key, ModifiersState, NamedKey};
 use winit::window::{CursorIcon, Window, WindowId};
@@ -527,6 +527,10 @@ impl App {
         let attrs = with_app_id(Window::default_attributes().with_title(APP_NAME))
             .with_inner_size(winit::dpi::LogicalSize::new(900.0, 560.0));
         let window = Arc::new(event_loop.create_window(attrs)?);
+        // macOS: Tottasten (Option+N → ~, ^, ´, `) setzt AppKit über die Texteingabe zusammen –
+        // das fertige Zeichen kommt als `Ime::Commit`. Unter Linux bleibt IME aus.
+        #[cfg(target_os = "macos")]
+        window.set_ime_allowed(true);
 
         let font = FontAtlas::load(
             self.config.font.path.as_deref(),
@@ -1301,6 +1305,16 @@ impl ApplicationHandler<UserEvent> for App {
                 if focused {
                     self.poll.request_at(Instant::now());
                 }
+            }
+
+            // Zusammengesetztes Zeichen aus einer Tottaste (nur macOS, siehe `create_window`)
+            WindowEvent::Ime(Ime::Commit(text)) => {
+                if text.is_empty() || st.copy.is_some() || self.picker.is_some() {
+                    return;
+                }
+                let pane = st.tab().focused_pane();
+                pane.term.lock().scroll_display(Scroll::Bottom);
+                pane.write(text.into_bytes());
             }
 
             WindowEvent::KeyboardInput { event, .. } if event.state == ElementState::Pressed => {
