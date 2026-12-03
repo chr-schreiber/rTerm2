@@ -1,4 +1,7 @@
 use std::borrow::Cow;
+use std::fs::File;
+use std::os::fd::AsRawFd;
+use std::path::Path;
 use std::sync::Arc;
 
 use alacritty_terminal::event::{Event as TermEvent, EventListener, Notify, OnResize, WindowSize};
@@ -63,7 +66,9 @@ pub struct Pane {
     size: WindowSize,
     /// Zuletzt per OSC gesetzter Fenstertitel
     pub title: String,
-    /// PID der Shell, über die das Vordergrund-Programm ermittelt wird
+    /// Kopie des PTY-Masters: `tcgetpgrp()` darauf liefert das Vordergrund-Programm
+    master: File,
+    /// PID der Shell (Rückfall, wenn `tcgetpgrp()` nichts liefert)
     shell_pid: u32,
     /// Name des Programms im Vordergrund (zsh, nvim, htop …), leer = unbekannt
     pub process: String,
@@ -85,6 +90,10 @@ impl Pane {
         let term = Arc::new(FairMutex::new(term));
 
         let mut options = tty::Options::default();
+        // Aus dem Finder (macOS) oder manchen Launchern gestartet: Arbeitsverzeichnis „/“ → lieber $HOME
+        if std::env::current_dir().is_ok_and(|d| d == Path::new("/")) {
+            options.working_directory = dirs::home_dir();
+        }
         if let Some(shell) = shell {
             let mut parts = shell.split_whitespace().map(String::from);
             if let Some(program) = parts.next() {
@@ -94,6 +103,7 @@ impl Pane {
 
         let pty = tty::new(&options, size, id.0)?;
         let shell_pid = pty.child().id();
+        let master = pty.file().try_clone()?;
         let event_loop = PtyEventLoop::new(Arc::clone(&term), listener, pty, false, false)?;
         let notifier = Notifier(event_loop.channel());
         event_loop.spawn();
@@ -104,14 +114,16 @@ impl Pane {
             notifier,
             size,
             title: crate::config::APP_NAME.into(),
+            process: crate::procname::foreground_name(master.as_raw_fd(), shell_pid)
+                .unwrap_or_default(),
+            master,
             shell_pid,
-            process: crate::procname::foreground_name(shell_pid).unwrap_or_default(),
         })
     }
 
     /// Vordergrund-Programm neu bestimmen. `true`, wenn es sich geändert hat.
     pub fn refresh_process(&mut self) -> bool {
-        match crate::procname::foreground_name(self.shell_pid) {
+        match crate::procname::foreground_name(self.master.as_raw_fd(), self.shell_pid) {
             Some(name) if name != self.process => {
                 self.process = name;
                 true
