@@ -5,6 +5,8 @@
 #   make config          Config-Vorlage nach ~/.config/rterm2/config.toml (überschreibt nichts)
 #   make uninstall       wieder entfernen
 #   make deb             Debian-Paket (target/debian/*.deb, braucht cargo-deb)
+#   make bundle          macOS: App-Bündel target/rTerm2.app
+#   make install-app     macOS: rTerm2.app nach ~/Applications
 #
 # Systemweit:            sudo make install PREFIX=/usr/local
 # Für Pakete:            make install DESTDIR=/tmp/pkg PREFIX=/usr
@@ -16,10 +18,13 @@ DOCDIR  ?= $(PREFIX)/share/doc/rterm2
 DESTDIR ?=
 
 CARGO   ?= cargo
-BIN     := target/release/rterm2
+BIN     ?= target/release/rterm2
+VERSION := $(shell sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
+APP     := target/rTerm2.app
+APPDIR_MAC ?= $(HOME)/Applications
 CONFIG_DIR := $(or $(XDG_CONFIG_HOME),$(HOME)/.config)/rterm2
 
-.PHONY: all build debug run test check fmt clippy install uninstall config deb clean help
+.PHONY: all build debug run test check fmt clippy install uninstall config deb app bundle install-app clean help
 
 all: build
 
@@ -83,6 +88,28 @@ config:
 ## deb        Debian-Paket bauen (braucht: cargo install cargo-deb) → target/debian/
 deb: build
 	$(CARGO) deb --no-build
+
+## bundle     macOS: App-Bündel target/rTerm2.app bauen
+bundle: build app
+
+## app        macOS: vorhandenes Binary als rTerm2.app verpacken (BIN=…)
+app:
+	rm -rf "$(APP)"
+	install -d "$(APP)/Contents/MacOS" "$(APP)/Contents/Resources"
+	install -m755 "$(BIN)" "$(APP)/Contents/MacOS/rterm2"
+	sed 's/@VERSION@/$(VERSION)/g' macos/Info.plist.in > "$(APP)/Contents/Info.plist"
+	install -m644 config.example.toml README.md README.de.md "$(APP)/Contents/Resources/"
+	@if command -v codesign >/dev/null 2>&1; then \
+		codesign --force --deep --sign - "$(APP)" && echo "ad-hoc signiert"; \
+	fi
+	@echo "App-Bündel: $(APP) (Version $(VERSION))"
+
+## install-app macOS: rTerm2.app nach ~/Applications kopieren
+install-app: bundle
+	install -d "$(APPDIR_MAC)"
+	rm -rf "$(APPDIR_MAC)/rTerm2.app"
+	cp -R "$(APP)" "$(APPDIR_MAC)/"
+	@echo "Installiert: $(APPDIR_MAC)/rTerm2.app"
 
 ## clean      Build-Verzeichnis löschen
 clean:

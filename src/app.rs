@@ -9,13 +9,14 @@ use alacritty_terminal::index::Point;
 use alacritty_terminal::selection::{Selection, SelectionType};
 use alacritty_terminal::term::search::Match;
 use alacritty_terminal::term::TermMode;
-use arboard::{Clipboard, GetExtLinux, LinuxClipboardKind, SetExtLinux};
+use arboard::Clipboard;
 use winit::application::ApplicationHandler;
 use winit::event::{ElementState, KeyEvent, MouseButton, MouseScrollDelta, WindowEvent};
 use winit::event_loop::{ActiveEventLoop, EventLoopProxy};
 use winit::keyboard::{Key, ModifiersState, NamedKey};
 use winit::window::{CursorIcon, Window, WindowId};
 
+use crate::clipboard::{clip_get, clip_set};
 use crate::config::{Config, APP_NAME};
 use crate::copymode::{CopyState, Outcome};
 use crate::font::FontAtlas;
@@ -333,29 +334,6 @@ pub struct App {
     poll: PollSchedule,
 }
 
-fn clip_set(cb: &mut Option<Clipboard>, primary: bool, text: String) {
-    let Some(cb) = cb.as_mut() else { return };
-    let res = if primary {
-        cb.set().clipboard(LinuxClipboardKind::Primary).text(text)
-    } else {
-        cb.set_text(text)
-    };
-    if let Err(e) = res {
-        log::warn!("Zwischenablage schreiben: {e}");
-    }
-}
-
-fn clip_get(cb: &mut Option<Clipboard>, primary: bool) -> Option<String> {
-    let cb = cb.as_mut()?;
-    let res = if primary {
-        cb.get().clipboard(LinuxClipboardKind::Primary).text()
-    } else {
-        cb.get_text()
-    };
-    res.map_err(|e| log::warn!("Zwischenablage lesen: {e}"))
-        .ok()
-}
-
 impl App {
     pub fn new(
         proxy: EventLoopProxy<UserEvent>,
@@ -546,14 +524,8 @@ impl App {
     }
 
     fn create_window(&mut self, event_loop: &ActiveEventLoop) -> anyhow::Result<()> {
-        let attrs = Window::default_attributes().with_title(APP_NAME);
-        // App-ID (Wayland) bzw. WM_CLASS (X11), damit Desktop/Taskleiste das Programm erkennen
-        let attrs = winit::platform::wayland::WindowAttributesExtWayland::with_name(
-            attrs, APP_NAME, APP_NAME,
-        );
-        let attrs =
-            winit::platform::x11::WindowAttributesExtX11::with_name(attrs, APP_NAME, APP_NAME);
-        let attrs = attrs.with_inner_size(winit::dpi::LogicalSize::new(900.0, 560.0));
+        let attrs = with_app_id(Window::default_attributes().with_title(APP_NAME))
+            .with_inner_size(winit::dpi::LogicalSize::new(900.0, 560.0));
         let window = Arc::new(event_loop.create_window(attrs)?);
 
         let font = FontAtlas::load(
@@ -1189,6 +1161,20 @@ impl App {
             }
         }
     }
+}
+
+/// App-ID (Wayland) bzw. WM_CLASS (X11), damit Desktop und Taskleiste das Programm erkennen.
+#[cfg(all(unix, not(target_os = "macos")))]
+fn with_app_id(attrs: winit::window::WindowAttributes) -> winit::window::WindowAttributes {
+    use winit::platform::{wayland::WindowAttributesExtWayland, x11::WindowAttributesExtX11};
+    let attrs = WindowAttributesExtWayland::with_name(attrs, APP_NAME, APP_NAME);
+    WindowAttributesExtX11::with_name(attrs, APP_NAME, APP_NAME)
+}
+
+/// macOS: der Programmname kommt aus dem App-Bündel (Info.plist).
+#[cfg(not(all(unix, not(target_os = "macos"))))]
+fn with_app_id(attrs: winit::window::WindowAttributes) -> winit::window::WindowAttributes {
+    attrs
 }
 
 /// Fügt Text in eine Pane ein (mit Bracketed Paste, falls das Programm es wünscht).

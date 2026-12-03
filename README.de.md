@@ -2,7 +2,7 @@
 
 [English](README.md) · **Deutsch**
 
-Terminal-Emulator für Linux (X11 und Wayland) in Rust, inspiriert von iTerm2: Tabs, Split Panes, iTerm2-Farbschemas und GPU-Rendering – komplett per Tastatur bedienbar. Den Terminal-Kern (VT100/xterm) liefert [`alacritty_terminal`](https://github.com/alacritty/alacritty).
+Terminal-Emulator für Linux (X11 und Wayland) und macOS in Rust, inspiriert von iTerm2: Tabs, Split Panes, iTerm2-Farbschemas und GPU-Rendering – komplett per Tastatur bedienbar. Den Terminal-Kern (VT100/xterm) liefert [`alacritty_terminal`](https://github.com/alacritty/alacritty).
 
 ![rterm2 mit drei Split Panes (vim, bash, cmatrix), zwei Tabs und geöffneter Farbschema-Auswahl](docs/screenshot.png)
 
@@ -11,7 +11,7 @@ Terminal-Emulator für Linux (X11 und Wayland) in Rust, inspiriert von iTerm2: T
 - **Fenster, Tabs und Split Panes** per Tastenkürzel, angelehnt an iTerm2
 - **Pane-Wechsel per Tastatur** (Ctrl+Shift+H/J/K/L), Pane maximieren, Trennlinien verschieben
 - **Farbschemas:** 10 eingebaute, beliebige `.itermcolors`-Dateien, Auswahl mit Live-Vorschau (Ctrl+Shift+P)
-- **GPU-Rendering** mit wgpu (Vulkan, sonst OpenGL), CPU als Rückfall
+- **GPU-Rendering** mit wgpu (Linux: Vulkan/OpenGL, macOS: Metal), CPU als Rückfall
 - **Suche im Verlauf** und **Copy-Mode** (vim-artig) – Text markieren und kopieren ohne Maus
 - **Eigene Tastenkürzel** in der `config.toml`
 - **Tab-Titel** zeigen das laufende Programm der aktiven Pane (`zsh`, `nvim`, `htop` …)
@@ -27,6 +27,24 @@ sudo apt install ./rterm2_*_amd64.deb      # arm64: ./rterm2_*_arm64.deb
 
 Selbst bauen: `cargo install cargo-deb`, dann `make deb` → `target/debian/`.
 
+## macOS
+
+Unter [Releases](../../releases) liegt `rTerm2-<version>-macos-arm64.zip` (Apple Silicon, ab macOS 11). Entpacken und `rTerm2.app` in den Ordner *Programme* ziehen.
+
+Die App ist nicht von Apple notarisiert, deshalb blockiert Gatekeeper den ersten Start. Entweder Rechtsklick auf die App → *Öffnen* → *Öffnen*, oder einmalig die Quarantäne-Markierung entfernen:
+
+```sh
+xattr -dr com.apple.quarantine /Applications/rTerm2.app
+```
+
+Selbst bauen: `make bundle` → `target/rTerm2.app`, oder `make install-app` → `~/Applications`.
+
+Unterschiede zu Linux:
+- **Gleiche Tastenkürzel** wie unter Linux (Ctrl+Shift+…, nicht ⌘). Die Option-Taste erzeugt wie auf jedem Mac Sonderzeichen, `alt+…`-Kürzel greifen deshalb selten – Ctrl+Shift+H/J/K/L immer.
+- **Beenden** über das Schließen der letzten Pane bzw. des letzten Fensters (Ctrl+Shift+W, `exit`, roter Knopf); ⌘Q tut nichts.
+- **Keine PRIMARY-Auswahl:** Markieren kopiert nicht automatisch; Mittelklick fügt die Zwischenablage ein.
+- **Config** liegt wie unter Linux in `~/.config/rterm2/config.toml`. Standardschrift: Menlo.
+
 ## Bauen & installieren mit make
 
 ```sh
@@ -34,7 +52,7 @@ make              # Release-Build
 make install      # nach ~/.local/bin + Startmenü-Eintrag (systemweit: sudo make install PREFIX=/usr/local)
 make config       # Config-Vorlage nach ~/.config/rterm2/config.toml (überschreibt nichts)
 make uninstall    # wieder entfernen, die eigene Config bleibt
-make help         # alle Ziele: run, test, check, fmt, clippy, deb, clean …
+make help         # alle Ziele: run, test, check, fmt, clippy, deb, bundle, clean …
 ```
 
 `~/.local/bin` muss in `PATH` stehen, damit das Startmenü rterm2 findet – `make install` weist darauf hin. Für Pakete: `make install DESTDIR=/tmp/pkg PREFIX=/usr`.
@@ -47,7 +65,7 @@ RUST_LOG=info cargo run           # mit Log-Ausgabe
 RUST_LOG=rterm2=debug cargo run   # zeigt jede Taste samt Modifikatoren
 ```
 
-Benötigt: aktuelles Rust (stable, über [rustup](https://rustup.rs)), `fc-match` (fontconfig) zum Finden der Schrift, alternativ `[font] path` setzen.
+Benötigt: aktuelles Rust (stable, über [rustup](https://rustup.rs)). Unter Linux findet `fc-match` (fontconfig) die Schrift, unter macOS wird Menlo genutzt. Alternativ `[font] path` setzen.
 
 Ohne make installieren:
 
@@ -161,18 +179,18 @@ Unterstützte Einträge: Ansi 0–15, Foreground, Background, Cursor, Cursor Tex
 
 ## Tab- und Fenstertitel
 
-Jeder Tab zeigt das Programm, das in seiner aktiven Pane gerade im Vordergrund läuft – `zsh`, `nvim`, `htop` … (wie iTerm2). rterm2 sieht – wie iTerm2 – nur nach einem Anlass über `/proc` nach: bei neuer Ausgabe, nach Enter/Ctrl+C/Ctrl+Z (mit kurzem Nachfassen), bei Tab-/Pane-Wechsel. Höchstens alle 0,5 s, wenn ein rterm2-Fenster den Fokus hat, sonst alle 5 s. Ein untätiges Terminal wacht gar nicht auf. Der Fenstertitel zeigt einen Titel, den das Programm selbst setzt (OSC 0/2, z. B. `user@host: ~/code` vieler Shell-Prompts), sonst ebenfalls den Programmnamen.
+Jeder Tab zeigt das Programm, das in seiner aktiven Pane gerade im Vordergrund läuft – `zsh`, `nvim`, `htop` … (wie iTerm2). rterm2 fragt – wie iTerm2 – das PTY nach seiner Vordergrund-Prozessgruppe (`tcgetpgrp`, Name unter Linux aus `/proc`, unter macOS über `proc_name`), und zwar nur nach einem Anlass: bei neuer Ausgabe, nach Enter/Ctrl+C/Ctrl+Z (mit kurzem Nachfassen), bei Tab-/Pane-Wechsel. Höchstens alle 0,5 s, wenn ein rterm2-Fenster den Fokus hat, sonst alle 5 s. Ein untätiges Terminal wacht gar nicht auf. Der Fenstertitel zeigt einen Titel, den das Programm selbst setzt (OSC 0/2, z. B. `user@host: ~/code` vieler Shell-Prompts), sonst ebenfalls den Programmnamen.
 
 ## Maus
 
-- **Markieren:** ziehen; Doppelklick = Wort, Dreifachklick = Zeile. Markiertes landet sofort in der PRIMARY-Auswahl, **Mittelklick** fügt sie ein.
+- **Markieren:** ziehen; Doppelklick = Wort, Dreifachklick = Zeile. Unter Linux landet Markiertes sofort in der PRIMARY-Auswahl, **Mittelklick** fügt sie ein (macOS: Mittelklick fügt die Zwischenablage ein).
 - **Programme mit Mausunterstützung** (mc, htop, vim mit `mouse=a`) bekommen Klicks, Ziehen und Mausrad. Mit **Shift** gedrückt markiert man trotzdem Text.
 - **Trennlinien** zwischen Panes lassen sich mit der Maus ziehen.
 - **Mausrad** in `less`/`man` (Vollbild ohne Mausmodus) scrollt den Inhalt statt des Scrollbacks.
 
 ## Rendering
 
-rterm2 zeichnet standardmäßig auf der **GPU** (wgpu: Vulkan, sonst OpenGL ES). Jedes Zeichen wird einmal gerastert und in einer Textur auf der Grafikkarte abgelegt; pro Bild gehen nur noch die Rechtecke (Hintergründe, Cursor, Zeichen) an die GPU – ein einziger Draw-Call.
+rterm2 zeichnet standardmäßig auf der **GPU** (wgpu: unter Linux Vulkan, sonst OpenGL ES; unter macOS Metal). Jedes Zeichen wird einmal gerastert und in einer Textur auf der Grafikkarte abgelegt; pro Bild gehen nur noch die Rechtecke (Hintergründe, Cursor, Zeichen) an die GPU – ein einziger Draw-Call.
 
 - `renderer = "auto"` (Standard): GPU, bei Problemen automatisch CPU
 - `renderer = "gpu"`: nur GPU, Fehler beim Start statt Rückfall
@@ -189,7 +207,8 @@ rterm2 bevorzugt die stromsparende (integrierte) GPU.
 | `main.rs` | Start, Config & Theme laden, winit-Eventloop |
 | `app.rs` | Fenster, Event-Verteilung, Redraw |
 | `tabbar.rs` | Tab-Leiste zeichnen, Klick-Erkennung |
-| `procname.rs` | Vordergrund-Programm einer Pane über `/proc` – unit-getestet |
+| `procname.rs` | Vordergrund-Programm einer Pane (`tcgetpgrp` + `/proc` bzw. `proc_name`) – unit-getestet |
+| `clipboard.rs` | Zwischenablage; PRIMARY-Auswahl nur unter Linux |
 | `poll.rs` | Wann abgefragt wird: Anlässe, Rate-Limit, Nachfassen – unit-getestet |
 | `tab.rs` | Panes eines Tabs, Fokus, Zoom |
 | `layout.rs` | Split-Baum, Layout in Rechtecke, Nachbarsuche – unit-getestet |

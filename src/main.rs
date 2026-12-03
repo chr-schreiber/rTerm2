@@ -1,4 +1,5 @@
 mod app;
+mod clipboard;
 mod config;
 mod copymode;
 mod font;
@@ -26,6 +27,7 @@ fn main() -> anyhow::Result<()> {
 
     // Setzt TERM / COLORTERM für die Kindprozesse (xterm-256color bzw. alacritty, falls terminfo vorhanden).
     alacritty_terminal::tty::setup_env();
+    ensure_utf8_locale();
 
     let config = config::Config::load()?;
     let mut themes = theme::ThemeLibrary::load();
@@ -43,3 +45,26 @@ fn main() -> anyhow::Result<()> {
     event_loop.run_app(&mut app)?;
     Ok(())
 }
+
+/// macOS: Aus dem Finder gestartete Apps bekommen kein `LANG` – die Shell liefe dann ohne UTF-8
+/// (kaputte Umlaute). Wie Terminal.app/iTerm2 aus der Systemsprache ableiten, z. B. `de_DE.UTF-8`.
+#[cfg(target_os = "macos")]
+fn ensure_utf8_locale() {
+    if std::env::var_os("LANG").is_some() {
+        return;
+    }
+    let locale = std::process::Command::new("defaults")
+        .args(["read", "-g", "AppleLocale"])
+        .output()
+        .ok()
+        .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string())
+        // "de_DE@rg=dezzzz" → "de_DE"
+        .and_then(|l| l.split('@').next().map(str::to_string))
+        .filter(|l| !l.is_empty() && l.contains('_'))
+        .unwrap_or_else(|| "en_US".to_string());
+    std::env::set_var("LANG", format!("{locale}.UTF-8"));
+}
+
+/// Linux: Locale kommt aus der Sitzung.
+#[cfg(not(target_os = "macos"))]
+fn ensure_utf8_locale() {}

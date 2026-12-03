@@ -90,9 +90,14 @@ impl Default for FontConfig {
 /// Programmname: Fenstertitel, Wayland-App-ID / X11-Klasse, Config-Ordner.
 pub const APP_NAME: &str = "rterm2";
 
-/// `~/.config/rterm2`
+/// `~/.config/rterm2` (bzw. `$XDG_CONFIG_HOME/rterm2`) – auch auf macOS, wie bei alacritty,
+/// statt `~/Library/Application Support`.
 pub fn app_dir() -> Option<PathBuf> {
-    dirs::config_dir().map(|d| d.join(APP_NAME))
+    let base = std::env::var_os("XDG_CONFIG_HOME")
+        .map(PathBuf::from)
+        .filter(|p| p.is_absolute())
+        .or_else(|| dirs::home_dir().map(|h| h.join(".config")))?;
+    Some(base.join(APP_NAME))
 }
 
 impl Config {
