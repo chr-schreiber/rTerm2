@@ -92,7 +92,7 @@ deb: build
 ## bundle     macOS: App-Bündel target/rTerm2.app bauen
 bundle: build app
 
-## app        macOS: vorhandenes Binary als rTerm2.app verpacken (BIN=…, z. B. Universal-Binary)
+## app        macOS: vorhandenes Binary als rTerm2.app verpacken (BIN=…)
 app:
 	rm -rf "$(APP)"
 	install -d "$(APP)/Contents/MacOS" "$(APP)/Contents/Resources"

@@ -29,7 +29,7 @@ Build it yourself: `cargo install cargo-deb`, then `make deb` → `target/debian
 
 ## macOS
 
-[Releases](../../releases) contain `rTerm2-<version>-macos-universal.zip` (Apple Silicon and Intel, macOS 11 or later). Unzip it and move `rTerm2.app` to *Applications*.
+[Releases](../../releases) contain `rTerm2-<version>-macos-arm64.zip` (Apple Silicon, macOS 11 or later). Unzip it and move `rTerm2.app` to *Applications*.
 
 The app is not notarized by Apple, so Gatekeeper blocks the first launch. Either right-click the app → *Open* → *Open*, or remove the quarantine flag once:
 

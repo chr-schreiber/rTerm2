@@ -29,7 +29,7 @@ Selbst bauen: `cargo install cargo-deb`, dann `make deb` → `target/debian/`.
 
 ## macOS
 
-Unter [Releases](../../releases) liegt `rTerm2-<version>-macos-universal.zip` (Apple Silicon und Intel, ab macOS 11). Entpacken und `rTerm2.app` in den Ordner *Programme* ziehen.
+Unter [Releases](../../releases) liegt `rTerm2-<version>-macos-arm64.zip` (Apple Silicon, ab macOS 11). Entpacken und `rTerm2.app` in den Ordner *Programme* ziehen.
 
 Die App ist nicht von Apple notarisiert, deshalb blockiert Gatekeeper den ersten Start. Entweder Rechtsklick auf die App → *Öffnen* → *Öffnen*, oder einmalig die Quarantäne-Markierung entfernen:
 

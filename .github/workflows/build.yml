@@ -7,7 +7,7 @@
 #
 # Linux: gebaut in Debian 12 (bookworm) – Pakete gegen die ältere glibc laufen auch auf
 # Debian 13 und aktuellen Ubuntu-Versionen.
-# macOS: Universal-Binary (Apple Silicon + Intel), ab macOS 11, ad-hoc signiert (nicht notarisiert).
+# macOS: arm64 (Apple Silicon), ab macOS 11, ad-hoc signiert (nicht notarisiert).
 
 name: Build
 
@@ -88,14 +88,11 @@ jobs:
           if-no-files-found: error
 
   macos:
-    name: macOS (universal)
-    runs-on: macos-latest
+    name: macOS (arm64)
+    runs-on: macos-latest # Apple Silicon
 
     steps:
       - uses: actions/checkout@v5
-
-      - name: Rust-Ziele für Apple Silicon und Intel
-        run: rustup target add aarch64-apple-darwin x86_64-apple-darwin
 
       - name: Cargo-Cache
         uses: Swatinem/rust-cache@v2
@@ -115,34 +112,29 @@ jobs:
       - name: Tests
         run: cargo test --release --locked
 
-      - name: Universal-Binary bauen
+      - name: Bauen (arm64)
         env:
           MACOSX_DEPLOYMENT_TARGET: "11.0"
         run: |
-          cargo build --release --locked --target aarch64-apple-darwin
-          cargo build --release --locked --target x86_64-apple-darwin
-          mkdir -p target/universal
-          lipo -create -output target/universal/rterm2 \
-            target/aarch64-apple-darwin/release/rterm2 \
-            target/x86_64-apple-darwin/release/rterm2
-          lipo -info target/universal/rterm2
+          cargo build --release --locked
+          lipo -info target/release/rterm2
 
       - name: App-Bündel
-        run: make app BIN=target/universal/rterm2
+        run: make app
 
       - name: Bündel prüfen und packen
         run: |
           plutil -lint target/rTerm2.app/Contents/Info.plist
           codesign --verify --verbose target/rTerm2.app
           version="$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)"
-          ditto -c -k --keepParent target/rTerm2.app "target/rTerm2-${version}-macos-universal.zip"
+          ditto -c -k --keepParent target/rTerm2.app "target/rTerm2-${version}-macos-arm64.zip"
           ls -l target/*.zip
 
       - name: Artefakt hochladen
         uses: actions/upload-artifact@v5
         with:
-          name: rterm2-macos-universal
-          path: target/rTerm2-*-macos-universal.zip
+          name: rterm2-macos-arm64
+          path: target/rTerm2-*-macos-arm64.zip
           if-no-files-found: error
 
   # Ein einziger Job legt das Release an – sonst kämen sich die Jobs beim Anlegen in die Quere.
