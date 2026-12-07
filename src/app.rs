@@ -83,12 +83,16 @@ struct CopyView<'a> {
     /// Offene Suche: (nach oben?, Eingabe)
     prompt: Option<(bool, &'a str)>,
     no_match: bool,
+    /// Bildschirmzeile des Copy-Mode-Cursors (None: außerhalb des sichtbaren Bereichs)
+    cursor_row: Option<usize>,
 }
 
-/// Statuszeile unten in der Pane: Hilfe im Copy-Mode bzw. die Sucheingabe.
+/// Statuszeile in der Pane: Hilfe im Copy-Mode bzw. die Sucheingabe.
+/// Steht unten – außer der Cursor ist dort, dann oben, damit sie ihn nie verdeckt.
 fn draw_copy_bar(
     canvas: &mut dyn Canvas,
     rect: Rect,
+    padding: usize,
     font: &mut FontAtlas,
     theme: &Theme,
     c: &CopyView,
@@ -97,9 +101,14 @@ fn draw_copy_bar(
     if rect.h < h * 2 {
         return;
     }
+    let bottom = rect.y + rect.h - h;
+    let cursor_under_bar = c.cursor_row.is_some_and(|row| {
+        let cursor_bottom = rect.inset(padding).y + (row + 1) * font.cell_h;
+        cursor_bottom > bottom
+    });
     let bar = Rect {
         x: rect.x,
-        y: rect.y + rect.h - h,
+        y: if cursor_under_bar { rect.y } else { bottom },
         w: rect.w,
         h,
     };
@@ -185,7 +194,7 @@ fn paint(canvas: &mut dyn Canvas, font: &mut FontAtlas, s: &Scene) {
 
     if let Some(c) = &s.copy {
         if let Some((_, rect)) = s.panes.iter().find(|(id, _)| *id == c.pane) {
-            draw_copy_bar(canvas, *rect, font, s.theme, c);
+            draw_copy_bar(canvas, *rect, s.padding, font, s.theme, c);
         }
     }
 
@@ -1104,9 +1113,15 @@ impl App {
             _ => None,
         };
         let mut marks = Vec::new();
+        let mut cursor_row = None;
         if let Some(copy) = st.copy.as_mut() {
             if let Some(pane) = st.tabs[active].panes.get(&copy.pane) {
-                marks = copy.visible_matches(&*pane.term.lock());
+                let term = pane.term.lock();
+                marks = copy.visible_matches(&*term);
+                let row = term.vi_mode_cursor.point.line.0 + term.grid().display_offset() as i32;
+                cursor_row = usize::try_from(row)
+                    .ok()
+                    .filter(|&r| r < term.screen_lines());
             }
         }
         let copy = st.copy.as_ref().map(|c| CopyView {
@@ -1115,6 +1130,7 @@ impl App {
             current: c.current.as_ref(),
             prompt: c.prompt.as_ref().map(|p| (p.backward, p.query.as_str())),
             no_match: c.no_match(),
+            cursor_row,
         });
         let scene = Scene {
             full,
