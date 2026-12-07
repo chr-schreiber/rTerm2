@@ -1,54 +1,84 @@
 //! Name des Programms, das gerade im Vordergrund eines Terminals läuft (zsh, nvim, htop …).
-//! Nur über `/proc`, ohne libc: `/proc/<shell>/stat` nennt die Vordergrund-Prozessgruppe
-//! (`tpgid`) des Terminals, `/proc/<tpgid>/comm` deren Namen.
+//!
+//! Wie iTerm2 (`PTYTask.foregroundProcessGroup`): `tcgetpgrp()` auf den PTY-Master liefert die
+//! Vordergrund-Prozessgruppe. Ihren Namen gibt unter Linux `/proc/<pid>/comm`, unter macOS
+//! `proc_name()` (libproc). Beide C-Funktionen stecken in der Systembibliothek, die Rust ohnehin
+//! linkt – deshalb ohne libc-Crate.
 
-use std::fs;
+use std::os::fd::RawFd;
 
-/// Feld 8 (`tpgid`) aus dem Inhalt von `/proc/<pid>/stat`.
-/// Der Programmname in Klammern darf Leerzeichen und Klammern enthalten – daher ab der letzten `)`.
-pub fn parse_tpgid(stat: &str) -> Option<i32> {
-    let rest = &stat[stat.rfind(')')? + 1..];
-    // nach dem Namen: state ppid pgrp session tty_nr tpgid …
-    rest.split_whitespace().nth(5)?.parse().ok()
+extern "C" {
+    fn tcgetpgrp(fd: i32) -> i32;
 }
 
-/// Kurzname eines Prozesses (`/proc/<pid>/comm`, max. 15 Zeichen).
-pub fn comm(pid: i32) -> Option<String> {
-    let name = fs::read_to_string(format!("/proc/{pid}/comm")).ok()?;
+/// Vordergrund-Prozessgruppe des Terminals am PTY-Master `fd`.
+pub fn foreground_pgid(fd: RawFd) -> Option<i32> {
+    // SAFETY: tcgetpgrp liest nur; ein ungültiger fd liefert -1.
+    let pgid = unsafe { tcgetpgrp(fd) };
+    (pgid > 0).then_some(pgid)
+}
+
+/// Kurzname eines Prozesses.
+#[cfg(target_os = "linux")]
+pub fn process_name(pid: i32) -> Option<String> {
+    let name = std::fs::read_to_string(format!("/proc/{pid}/comm")).ok()?;
     let name = name.trim();
     (!name.is_empty()).then(|| name.to_string())
 }
 
-/// Vordergrund-Programm des Terminals, dessen Shell `shell_pid` ist.
-pub fn foreground_name(shell_pid: u32) -> Option<String> {
-    let stat = fs::read_to_string(format!("/proc/{shell_pid}/stat")).ok()?;
-    match parse_tpgid(&stat) {
-        Some(tpgid) if tpgid > 0 => comm(tpgid).or_else(|| comm(shell_pid as i32)),
-        _ => comm(shell_pid as i32),
+/// Kurzname eines Prozesses.
+#[cfg(target_os = "macos")]
+pub fn process_name(pid: i32) -> Option<String> {
+    extern "C" {
+        fn proc_name(pid: i32, buffer: *mut std::ffi::c_void, buffersize: u32) -> i32;
     }
+    let mut buf = [0u8; 256];
+    // SAFETY: proc_name schreibt höchstens `buffersize` Bytes in buf und gibt die Länge zurück.
+    let len = unsafe { proc_name(pid, buf.as_mut_ptr().cast(), buf.len() as u32) };
+    if len <= 0 {
+        return None;
+    }
+    let name = String::from_utf8_lossy(&buf[..len as usize])
+        .trim()
+        .to_string();
+    (!name.is_empty()).then_some(name)
+}
+
+/// Andere Systeme: kein Prozessname, der Tab zeigt dann den OSC-Titel.
+#[cfg(not(any(target_os = "linux", target_os = "macos")))]
+pub fn process_name(_pid: i32) -> Option<String> {
+    None
+}
+
+/// Vordergrund-Programm des Terminals; sonst der Name der Shell selbst.
+pub fn foreground_name(master_fd: RawFd, shell_pid: u32) -> Option<String> {
+    foreground_pgid(master_fd)
+        .and_then(process_name)
+        .or_else(|| process_name(shell_pid as i32))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::os::fd::AsRawFd;
 
     #[test]
-    fn tpgid_from_stat() {
-        let stat = "4242 (zsh) S 4200 4242 4242 34817 4300 4194304 1203 0 0 0";
-        assert_eq!(parse_tpgid(stat), Some(4300));
-        // Name mit Leerzeichen und Klammern
-        let stat = "77 (my (odd) prog) R 1 77 77 34818 -1 0";
-        assert_eq!(parse_tpgid(stat), Some(-1));
-        assert_eq!(parse_tpgid("kaputt"), None);
+    fn own_process_has_a_name() {
+        let me = std::process::id() as i32;
+        assert!(process_name(me).is_some_and(|n| !n.is_empty()));
+        assert_eq!(process_name(i32::MAX), None);
     }
 
     #[test]
-    fn own_process() {
+    fn no_terminal_falls_back_to_shell() {
+        // /dev/null ist kein Terminal → keine Vordergrund-Gruppe → Name des „Shell“-Prozesses
+        let devnull = std::fs::File::open("/dev/null").unwrap();
+        assert_eq!(foreground_pgid(devnull.as_raw_fd()), None);
         let me = std::process::id();
-        let name = comm(me as i32).expect("eigener Prozess hat einen Namen");
-        assert!(!name.is_empty());
-        // Ohne Terminal (tpgid -1) fällt es auf den eigenen Namen zurück
-        assert!(foreground_name(me).is_some());
-        assert_eq!(foreground_name(u32::MAX), None);
+        assert_eq!(
+            foreground_name(devnull.as_raw_fd(), me),
+            process_name(me as i32)
+        );
+        assert_eq!(foreground_pgid(-1), None);
     }
 }

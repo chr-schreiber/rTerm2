@@ -17,6 +17,17 @@ pub fn mods(state: ModifiersState, altgr: bool) -> Mods {
     }
 }
 
+/// macOS: Option + Zeichentaste tippt ein Zeichen (`~ | [ ] { } ≠ …`) wie in jeder Mac-App.
+/// Solche Tastendrücke sind kein Alt-Kürzel und bekommen kein ESC vorangestellt.
+/// Option + Pfeile, Backspace usw. bleiben Alt.
+pub fn option_types_char(event: &KeyEvent, state: ModifiersState) -> bool {
+    cfg!(target_os = "macos")
+        && state.alt_key()
+        && !state.control_key()
+        && !state.super_key()
+        && matches!(event.logical_key, Key::Character(_) | Key::Dead(_))
+}
+
 /// Name der Taste ohne Modifikator-Wirkung, passend zu `keymap::parse_spec`:
 /// Zeichen klein (`d`, `+`, `1`), sonst `enter`, `left`, `pageup`, `f5` …
 /// Ohne Modifikatoren, damit z. B. Ctrl+Shift+D unabhängig vom Layout als „d“ ankommt.
@@ -63,7 +74,7 @@ pub fn key_name(event: &KeyEvent) -> Option<String> {
 /// Gibt `None` zurück, wenn die Taste nichts sendet.
 pub fn key_to_bytes(event: &KeyEvent, mods: ModifiersState, mode: TermMode) -> Option<Vec<u8>> {
     let ctrl = mods.control_key();
-    let alt = mods.alt_key();
+    let alt = mods.alt_key() && !option_types_char(event, mods);
     let app_cursor = mode.contains(TermMode::APP_CURSOR);
 
     let mut out: Vec<u8> = match &event.logical_key {

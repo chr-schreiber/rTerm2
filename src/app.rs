@@ -9,13 +9,14 @@ use alacritty_terminal::index::Point;
 use alacritty_terminal::selection::{Selection, SelectionType};
 use alacritty_terminal::term::search::Match;
 use alacritty_terminal::term::TermMode;
-use arboard::{Clipboard, GetExtLinux, LinuxClipboardKind, SetExtLinux};
+use arboard::Clipboard;
 use winit::application::ApplicationHandler;
-use winit::event::{ElementState, KeyEvent, MouseButton, MouseScrollDelta, WindowEvent};
+use winit::event::{ElementState, Ime, KeyEvent, MouseButton, MouseScrollDelta, WindowEvent};
 use winit::event_loop::{ActiveEventLoop, EventLoopProxy};
 use winit::keyboard::{Key, ModifiersState, NamedKey};
 use winit::window::{CursorIcon, Window, WindowId};
 
+use crate::clipboard::{clip_get, clip_set};
 use crate::config::{Config, APP_NAME};
 use crate::copymode::{CopyState, Outcome};
 use crate::font::FontAtlas;
@@ -82,12 +83,16 @@ struct CopyView<'a> {
     /// Offene Suche: (nach oben?, Eingabe)
     prompt: Option<(bool, &'a str)>,
     no_match: bool,
+    /// Bildschirmzeile des Copy-Mode-Cursors (None: außerhalb des sichtbaren Bereichs)
+    cursor_row: Option<usize>,
 }
 
-/// Statuszeile unten in der Pane: Hilfe im Copy-Mode bzw. die Sucheingabe.
+/// Statuszeile in der Pane: Hilfe im Copy-Mode bzw. die Sucheingabe.
+/// Steht unten – außer der Cursor ist dort, dann oben, damit sie ihn nie verdeckt.
 fn draw_copy_bar(
     canvas: &mut dyn Canvas,
     rect: Rect,
+    padding: usize,
     font: &mut FontAtlas,
     theme: &Theme,
     c: &CopyView,
@@ -96,9 +101,14 @@ fn draw_copy_bar(
     if rect.h < h * 2 {
         return;
     }
+    let bottom = rect.y + rect.h - h;
+    let cursor_under_bar = c.cursor_row.is_some_and(|row| {
+        let cursor_bottom = rect.inset(padding).y + (row + 1) * font.cell_h;
+        cursor_bottom > bottom
+    });
     let bar = Rect {
         x: rect.x,
-        y: rect.y + rect.h - h,
+        y: if cursor_under_bar { rect.y } else { bottom },
         w: rect.w,
         h,
     };
@@ -184,7 +194,7 @@ fn paint(canvas: &mut dyn Canvas, font: &mut FontAtlas, s: &Scene) {
 
     if let Some(c) = &s.copy {
         if let Some((_, rect)) = s.panes.iter().find(|(id, _)| *id == c.pane) {
-            draw_copy_bar(canvas, *rect, font, s.theme, c);
+            draw_copy_bar(canvas, *rect, s.padding, font, s.theme, c);
         }
     }
 
@@ -331,29 +341,6 @@ pub struct App {
     gpu_failed: bool,
     /// Wann die Vordergrund-Programme (Tab-Beschriftung) abgefragt werden – nur nach Anlässen
     poll: PollSchedule,
-}
-
-fn clip_set(cb: &mut Option<Clipboard>, primary: bool, text: String) {
-    let Some(cb) = cb.as_mut() else { return };
-    let res = if primary {
-        cb.set().clipboard(LinuxClipboardKind::Primary).text(text)
-    } else {
-        cb.set_text(text)
-    };
-    if let Err(e) = res {
-        log::warn!("Zwischenablage schreiben: {e}");
-    }
-}
-
-fn clip_get(cb: &mut Option<Clipboard>, primary: bool) -> Option<String> {
-    let cb = cb.as_mut()?;
-    let res = if primary {
-        cb.get().clipboard(LinuxClipboardKind::Primary).text()
-    } else {
-        cb.get_text()
-    };
-    res.map_err(|e| log::warn!("Zwischenablage lesen: {e}"))
-        .ok()
 }
 
 impl App {
@@ -546,15 +533,13 @@ impl App {
     }
 
     fn create_window(&mut self, event_loop: &ActiveEventLoop) -> anyhow::Result<()> {
-        let attrs = Window::default_attributes().with_title(APP_NAME);
-        // App-ID (Wayland) bzw. WM_CLASS (X11), damit Desktop/Taskleiste das Programm erkennen
-        let attrs = winit::platform::wayland::WindowAttributesExtWayland::with_name(
-            attrs, APP_NAME, APP_NAME,
-        );
-        let attrs =
-            winit::platform::x11::WindowAttributesExtX11::with_name(attrs, APP_NAME, APP_NAME);
-        let attrs = attrs.with_inner_size(winit::dpi::LogicalSize::new(900.0, 560.0));
+        let attrs = with_app_id(Window::default_attributes().with_title(APP_NAME))
+            .with_inner_size(winit::dpi::LogicalSize::new(900.0, 560.0));
         let window = Arc::new(event_loop.create_window(attrs)?);
+        // macOS: Tottasten (Option+N → ~, ^, ´, `) setzt AppKit über die Texteingabe zusammen –
+        // das fertige Zeichen kommt als `Ime::Commit`. Unter Linux bleibt IME aus.
+        #[cfg(target_os = "macos")]
+        window.set_ime_allowed(true);
 
         let font = FontAtlas::load(
             self.config.font.path.as_deref(),
@@ -1128,9 +1113,15 @@ impl App {
             _ => None,
         };
         let mut marks = Vec::new();
+        let mut cursor_row = None;
         if let Some(copy) = st.copy.as_mut() {
             if let Some(pane) = st.tabs[active].panes.get(&copy.pane) {
-                marks = copy.visible_matches(&*pane.term.lock());
+                let term = pane.term.lock();
+                marks = copy.visible_matches(&*term);
+                let row = term.vi_mode_cursor.point.line.0 + term.grid().display_offset() as i32;
+                cursor_row = usize::try_from(row)
+                    .ok()
+                    .filter(|&r| r < term.screen_lines());
             }
         }
         let copy = st.copy.as_ref().map(|c| CopyView {
@@ -1139,6 +1130,7 @@ impl App {
             current: c.current.as_ref(),
             prompt: c.prompt.as_ref().map(|p| (p.backward, p.query.as_str())),
             no_match: c.no_match(),
+            cursor_row,
         });
         let scene = Scene {
             full,
@@ -1189,6 +1181,20 @@ impl App {
             }
         }
     }
+}
+
+/// App-ID (Wayland) bzw. WM_CLASS (X11), damit Desktop und Taskleiste das Programm erkennen.
+#[cfg(all(unix, not(target_os = "macos")))]
+fn with_app_id(attrs: winit::window::WindowAttributes) -> winit::window::WindowAttributes {
+    use winit::platform::{wayland::WindowAttributesExtWayland, x11::WindowAttributesExtX11};
+    let attrs = WindowAttributesExtWayland::with_name(attrs, APP_NAME, APP_NAME);
+    WindowAttributesExtX11::with_name(attrs, APP_NAME, APP_NAME)
+}
+
+/// macOS: der Programmname kommt aus dem App-Bündel (Info.plist).
+#[cfg(not(all(unix, not(target_os = "macos"))))]
+fn with_app_id(attrs: winit::window::WindowAttributes) -> winit::window::WindowAttributes {
+    attrs
 }
 
 /// Fügt Text in eine Pane ein (mit Bracketed Paste, falls das Programm es wünscht).
@@ -1317,6 +1323,16 @@ impl ApplicationHandler<UserEvent> for App {
                 }
             }
 
+            // Zusammengesetztes Zeichen aus einer Tottaste (nur macOS, siehe `create_window`)
+            WindowEvent::Ime(Ime::Commit(text)) => {
+                if text.is_empty() || st.copy.is_some() || self.picker.is_some() {
+                    return;
+                }
+                let pane = st.tab().focused_pane();
+                pane.term.lock().scroll_display(Scroll::Bottom);
+                pane.write(text.into_bytes());
+            }
+
             WindowEvent::KeyboardInput { event, .. } if event.state == ElementState::Pressed => {
                 if self.picker.as_ref().is_some_and(|(p, _)| *p == wid) {
                     self.picker_key(wid, &event);
@@ -1327,7 +1343,11 @@ impl ApplicationHandler<UserEvent> for App {
                     return;
                 }
                 let mods = input::mods(st.modifiers, st.altgr);
-                let action = input::key_name(&event).and_then(|k| self.keymap.lookup(&k, mods));
+                let action = if input::option_types_char(&event, st.modifiers) {
+                    None
+                } else {
+                    input::key_name(&event).and_then(|k| self.keymap.lookup(&k, mods))
+                };
                 log::debug!(
                     "Taste {:?} → {:?}, {mods:?} → {action:?}",
                     event.logical_key,
