@@ -132,6 +132,11 @@ impl Pane {
         }
     }
 
+    /// Arbeitsverzeichnis des Programms im Vordergrund (für relative Pfade in Links).
+    pub fn cwd(&self) -> Option<std::path::PathBuf> {
+        crate::procname::foreground_cwd(self.master.as_raw_fd(), self.shell_pid)
+    }
+
     /// Beschriftung im Tab: das laufende Programm (wie iTerm2), sonst der OSC-Titel.
     pub fn tab_label(&self) -> &str {
         if self.process.is_empty() {

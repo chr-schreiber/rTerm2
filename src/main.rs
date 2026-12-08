@@ -7,6 +7,7 @@ mod gpu;
 mod input;
 mod keymap;
 mod layout;
+mod links;
 mod mouse;
 mod overlay;
 mod pane;

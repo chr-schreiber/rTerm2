@@ -11,6 +11,7 @@ use alacritty_terminal::vi_mode::ViMotion;
 use winit::event::KeyEvent;
 use winit::keyboard::{Key, NamedKey};
 
+use crate::links::Link;
 use crate::pane::PaneId;
 
 /// Höchstens so viele Treffer werden im sichtbaren Bereich hervorgehoben.
@@ -33,6 +34,8 @@ pub struct CopyState {
     pub current: Option<Match>,
     /// Erstes `g` von `gg` gedrückt
     pending_g: bool,
+    /// Link unter dem Cursor (o/Enter öffnet ihn)
+    pub link: Option<Link>,
 }
 
 /// Was nach einer Taste passieren soll.
@@ -41,6 +44,8 @@ pub enum Outcome {
     Exit,
     /// Text kopieren, dann beenden
     Yank(String),
+    /// Link öffnen, dann beenden
+    Open(Link),
 }
 
 /// Sucht wörtlich: Regex-Sonderzeichen werden maskiert. Groß/Klein: „smart case“ macht
@@ -74,6 +79,7 @@ impl CopyState {
             backward: true,
             current: None,
             pending_g: false,
+            link: None,
         }
     }
 

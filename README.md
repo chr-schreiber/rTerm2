@@ -13,6 +13,7 @@ iTerm2-inspired terminal emulator for Linux (X11 and Wayland) and macOS, written
 - **Color schemes:** 10 built-in, any `.itermcolors` file, picker with live preview (Ctrl+Shift+P)
 - **GPU rendering** with wgpu (Vulkan/OpenGL on Linux, Metal on macOS), CPU renderer as fallback
 - **Scrollback search** and a vim-style **copy mode** – select and copy text without a mouse
+- **Clickable links** like in iTerm2: URLs, file paths and OSC 8 hyperlinks – Ctrl+click or from copy mode
 - **Custom keybindings** in `config.toml`
 - **Tab titles** show the program running in the active pane (`zsh`, `nvim`, `htop` …)
 - Mouse is optional: selection, PRIMARY selection, mouse reporting for mc/htop/vim, draggable dividers
@@ -135,6 +136,8 @@ size = 14.0
 | / or ? | search down or up – literal text; all-lowercase input = case-insensitive |
 | Enter / Esc (while searching) | accept match / jump back to start position |
 | n / N | next / previous match |
+| Tab / Shift+Tab | jump to the next / previous link on screen |
+| o, or Enter without a selection | open the link under the cursor and exit |
 | Esc | clear selection, exit on second press (also q, Ctrl+C) |
 
 All visible matches are highlighted in yellow, the current one in orange. A mouse click exits copy mode.
@@ -188,6 +191,15 @@ Each tab shows the program currently running in the foreground of its active pan
 - **Dividers** between panes can be dragged with the mouse.
 - **Mouse wheel** in `less`/`man` (alternate screen without mouse mode) scrolls the content instead of the scrollback.
 
+## Links
+
+URLs (`https://`, `http://`, `ftp://`, `mailto:`), file paths and OSC 8 hyperlinks (`ls --hyperlink`, gcc, systemd …) are clickable. The link under the mouse is underlined.
+
+- **Ctrl+click** opens it (on macOS ⌘+click works too) – also inside mc, htop and vim.
+- **Without a mouse:** in copy mode, Tab / Shift+Tab jumps between links on screen, **o** opens the one under the cursor.
+- **URLs** open in the web browser, **files and folders** in the file manager (the file is selected: Finder on macOS, Nautilus/Dolphin/Nemo … on Linux).
+- **Files** are recognized when they exist: absolute, `~/…`, or relative to the working directory of the program in the foreground. `src/app.rs:12:5` (compiler or grep output) works too.
+
 ## Rendering
 
 By default rterm2 renders on the **GPU** (wgpu: Vulkan, otherwise OpenGL ES on Linux; Metal on macOS). Each glyph is rasterized once and stored in a texture on the GPU; per frame only rectangles (backgrounds, cursor, glyphs) are sent to the GPU – in a single draw call.
@@ -219,6 +231,7 @@ rterm2 prefers the low-power (integrated) GPU.
 | `font.rs` | font loading, cell size, glyph cache |
 | `keymap.rs` | actions, default shortcuts, `[keybindings]` – unit-tested |
 | `copymode.rs` | copy mode and search (built on alacritty_terminal's vi mode) |
+| `links.rs` + `links/text.rs` | find links (URLs, files, OSC 8) and open them – unit-tested |
 | `mouse.rs` | pixel → cell, mouse escape sequences (SGR/X10), paste preparation |
 | `input.rs` | winit key → name/modifiers, keys → escape sequences |
 | `theme.rs` | color schemes, built-in schemes, scheme library, `.itermcolors` import, 256-color palette |

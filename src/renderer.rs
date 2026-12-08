@@ -135,6 +135,8 @@ const MATCH_FG: Rgb = Rgb::hex(0x000000);
 pub struct Highlights<'a> {
     pub marks: &'a [Match],
     pub current: Option<&'a Match>,
+    /// Link unter Maus oder Copy-Cursor – wird unterstrichen
+    pub link: Option<&'a Match>,
 }
 
 /// Zeichnet den sichtbaren Bereich eines Terminals in `rect`.
@@ -200,7 +202,9 @@ pub fn draw_terminal<T: EventListener>(
         if cell.c != ' ' && cell.c != '\0' && !cell.flags.contains(Flags::HIDDEN) {
             frame.glyph(rect, font, cell.c, x, y, fg);
         }
-        if cell.flags.contains(Flags::UNDERLINE) {
+        if cell.flags.contains(Flags::UNDERLINE)
+            || highlights.link.is_some_and(|l| l.contains(&point))
+        {
             frame.fill(rect, x, y + ch - 2, w, 1, fg);
         }
         if cell.flags.contains(Flags::STRIKEOUT) {

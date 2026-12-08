@@ -24,6 +24,7 @@ use crate::gpu::{GpuContext, GpuRenderer};
 use crate::input;
 use crate::keymap::{Action, Keymap};
 use crate::layout::{Divider, SplitDir};
+use crate::links::{self, Link};
 use crate::mouse;
 use crate::overlay;
 use crate::pane::{Pane, PaneId};
@@ -73,6 +74,8 @@ struct Scene<'a> {
     padding: usize,
     picker: Option<(&'a ThemePicker, &'a ThemeLibrary)>,
     copy: Option<CopyView<'a>>,
+    /// Link unter der Maus
+    hover: Option<(PaneId, &'a Match)>,
 }
 
 /// Was der Copy-Mode zum Zeichnen braucht.
@@ -85,6 +88,7 @@ struct CopyView<'a> {
     no_match: bool,
     /// Bildschirmzeile des Copy-Mode-Cursors (None: außerhalb des sichtbaren Bereichs)
     cursor_row: Option<usize>,
+    link: Option<&'a Match>,
 }
 
 /// Statuszeile in der Pane: Hilfe im Copy-Mode bzw. die Sucheingabe.
@@ -134,7 +138,7 @@ fn draw_copy_bar(
             if backward { "Suche ↑" } else { "Suche ↓" },
             if c.no_match { "    kein Treffer" } else { "" }
         ),
-        None => "KOPIERMODUS   hjkl/wbe bewegen · v V markieren · y kopieren · / ? suchen · n N weiter · Esc Ende"
+        None => "KOPIERMODUS   hjkl/wbe bewegen · v V markieren · y kopieren · / ? suchen · n N weiter · Tab Link · o öffnen · Esc Ende"
             .to_string(),
     };
     let max = bar.w.saturating_sub(16) / font.cell_w.max(1);
@@ -167,8 +171,12 @@ fn paint(canvas: &mut dyn Canvas, font: &mut FontAtlas, s: &Scene) {
             Some(c) if c.pane == *id => Highlights {
                 marks: c.marks,
                 current: c.current,
+                link: c.link,
             },
-            _ => Highlights::default(),
+            _ => Highlights {
+                link: s.hover.filter(|(p, _)| p == id).map(|(_, l)| l),
+                ..Highlights::default()
+            },
         };
         {
             let term = pane.term.lock();
@@ -200,6 +208,48 @@ fn paint(canvas: &mut dyn Canvas, font: &mut FontAtlas, s: &Scene) {
 
     if let Some((picker, lib)) = s.picker {
         overlay::draw_theme_picker(canvas, s.full, font, s.theme, lib, picker);
+    }
+}
+
+/// Link-Tasten im Copy-Mode (außerhalb der Sucheingabe).
+enum LinkKey {
+    /// Tab / Shift+Tab: zum nächsten bzw. vorigen Link springen
+    Next(bool),
+    /// o, oder Enter ohne Markierung: Link unter dem Cursor öffnen
+    Open,
+}
+
+fn link_key(copy: &CopyState, event: &KeyEvent, shift: bool) -> Option<LinkKey> {
+    if copy.prompt.is_some() {
+        return None;
+    }
+    match &event.logical_key {
+        Key::Named(NamedKey::Tab) => Some(LinkKey::Next(shift)),
+        Key::Named(NamedKey::Enter) if copy.link.is_some() => Some(LinkKey::Open),
+        Key::Character(c) if c.as_str() == "o" => Some(LinkKey::Open),
+        _ => None,
+    }
+}
+
+/// Copy-Cursor auf den nächsten (bzw. vorigen) sichtbaren Link setzen, ringsum.
+fn jump_to_link<T: alacritty_terminal::event::EventListener>(
+    term: &mut alacritty_terminal::term::Term<T>,
+    cwd: Option<&std::path::Path>,
+    backward: bool,
+) {
+    let all = links::visible_links(&*term, cwd);
+    let here = term.vi_mode_cursor.point;
+    let target = if backward {
+        all.iter()
+            .rev()
+            .find(|l| *l.range.start() < here && !l.range.contains(&here))
+            .or(all.last())
+    } else {
+        all.iter().find(|l| *l.range.start() > here).or(all.first())
+    };
+    if let Some(l) = target {
+        term.vi_mode_cursor.point = *l.range.start();
+        term.scroll_to_point(*l.range.start());
     }
 }
 
@@ -236,6 +286,8 @@ struct MouseState {
     reported: Option<(PaneId, u8)>,
     last_cell: Option<(usize, usize)>,
     icon: CursorIcon,
+    /// Zelle unter der Maus und der Link dort (wird unterstrichen)
+    hover: Option<(PaneId, Point, Option<Link>)>,
 }
 
 impl WindowState {
@@ -303,6 +355,51 @@ impl WindowState {
     fn update_title(&self) {
         self.window
             .set_title(self.tab().focused_pane().window_title());
+    }
+
+    /// Link unter der Maus bestimmen (nur wenn sich die Zelle ändert). `true`: Maus steht auf einem Link.
+    fn update_hover(&mut self, area: Rect, padding: usize, x: f64, y: f64) -> bool {
+        let Some((id, rect)) = self.tab().pane_at(area, x, y) else {
+            return self.clear_hover();
+        };
+        let Some(pane) = self.tab().panes.get(&id) else {
+            return self.clear_hover();
+        };
+        let term = pane.term.lock();
+        let (col, row, _) = mouse::cell_at(
+            rect.inset(padding),
+            self.font.cell_w,
+            self.font.cell_h,
+            term.columns(),
+            term.screen_lines(),
+            x,
+            y,
+        );
+        let point = mouse::grid_point(col, row, term.grid().display_offset());
+        if let Some((hid, hpoint, link)) = &self.mouse.hover {
+            if *hid == id && *hpoint == point {
+                return link.is_some();
+            }
+        }
+        let link = links::link_at(&*term, point, pane.cwd().as_deref());
+        drop(term);
+        let old = self.mouse.hover.take().and_then(|(_, _, l)| l);
+        let on_link = link.is_some();
+        if old.as_ref().map(|l| &l.range) != link.as_ref().map(|l| &l.range) {
+            self.window.request_redraw();
+        }
+        self.mouse.hover = Some((id, point, link));
+        on_link
+    }
+
+    /// Unterstreichung weg (Maus woanders, Tastendruck, Scrollen). Gibt immer `false` zurück.
+    fn clear_hover(&mut self) -> bool {
+        if let Some((_, _, link)) = self.mouse.hover.take() {
+            if link.is_some() {
+                self.window.request_redraw();
+            }
+        }
+        false
     }
 
     /// Copy-Mode beenden (z. B. bei Mausklick).
@@ -673,7 +770,11 @@ impl App {
             Action::Search | Action::CopyMode => {
                 let pane = st.tab().focused_pane();
                 let id = pane.id;
-                let state = CopyState::enter(id, &mut *pane.term.lock(), action == Action::Search);
+                let cwd = pane.cwd();
+                let mut term = pane.term.lock();
+                let mut state = CopyState::enter(id, &mut *term, action == Action::Search);
+                state.link = links::link_at(&*term, term.vi_mode_cursor.point, cwd.as_deref());
+                drop(term);
                 st.copy = Some(state);
                 st.window.request_redraw();
             }
@@ -727,10 +828,24 @@ impl App {
             st.copy = None;
             return;
         };
+        let cwd = pane.cwd();
         let outcome = {
             let mut term = pane.term.lock();
-            let outcome = copy.handle_key(&mut *term, event, ctrl, shift);
-            if !matches!(outcome, Outcome::Stay) {
+            let outcome = match link_key(copy, event, shift) {
+                Some(LinkKey::Next(backward)) => {
+                    jump_to_link(&mut *term, cwd.as_deref(), backward);
+                    Outcome::Stay
+                }
+                Some(LinkKey::Open) => match copy.link.take() {
+                    Some(link) => Outcome::Open(link),
+                    None => copy.handle_key(&mut *term, event, ctrl, shift),
+                },
+                None => copy.handle_key(&mut *term, event, ctrl, shift),
+            };
+            if matches!(outcome, Outcome::Stay) {
+                let point = term.vi_mode_cursor.point;
+                copy.link = links::link_at(&*term, point, cwd.as_deref());
+            } else {
                 CopyState::leave(&mut *term);
             }
             outcome
@@ -738,6 +853,10 @@ impl App {
         match outcome {
             Outcome::Stay => {}
             Outcome::Exit => st.copy = None,
+            Outcome::Open(link) => {
+                st.copy = None;
+                links::open(&link.target);
+            }
             Outcome::Yank(text) => {
                 st.copy = None;
                 clip_set(&mut self.clipboard, true, text.clone());
@@ -857,6 +976,16 @@ impl App {
             y,
         );
 
+        // Ctrl+Klick (auf dem Mac auch ⌘+Klick) öffnet einen Link – auch in mc, htop, vim …
+        if button == MouseButton::Left && (mods.control_key() || mods.super_key()) {
+            let point = mouse::grid_point(col, row, term.grid().display_offset());
+            if let Some(link) = links::link_at(&*term, point, pane.cwd().as_deref()) {
+                drop(term);
+                links::open(&link.target);
+                return;
+            }
+        }
+
         // Programm (mc, htop, vim …) will die Maus haben – außer Shift ist gedrückt.
         if mouse::reporting(mode, mods) {
             let code = match button {
@@ -972,6 +1101,8 @@ impl App {
             return;
         }
 
+        let on_link = st.update_hover(area, padding as usize, x, y);
+
         // Mauszeiger passend zur Position
         let icon = match st
             .tab()
@@ -981,6 +1112,7 @@ impl App {
         {
             Some(d) if d.dir == SplitDir::Right => CursorIcon::ColResize,
             Some(_) => CursorIcon::RowResize,
+            None if on_link => CursorIcon::Pointer,
             None if area.contains(x, y) => CursorIcon::Text,
             None => CursorIcon::Default,
         };
@@ -995,6 +1127,7 @@ impl App {
         let Some(st) = self.windows.get_mut(&wid) else {
             return;
         };
+        st.clear_hover();
         let (x, y) = st.cursor_pos;
         let mods = st.modifiers;
         let Some((id, rect)) = st.tab().pane_at(st.content_area(), x, y) else {
@@ -1131,7 +1264,12 @@ impl App {
             prompt: c.prompt.as_ref().map(|p| (p.backward, p.query.as_str())),
             no_match: c.no_match(),
             cursor_row,
+            link: c.link.as_ref().map(|l| &l.range),
         });
+        let hover = match &st.mouse.hover {
+            Some((id, _, Some(link))) => Some((*id, &link.range)),
+            _ => None,
+        };
         let scene = Scene {
             full,
             area,
@@ -1145,6 +1283,7 @@ impl App {
             padding: self.config.padding as usize,
             picker,
             copy,
+            hover,
         };
         let font = &mut st.font;
 
@@ -1342,6 +1481,7 @@ impl ApplicationHandler<UserEvent> for App {
                     self.copy_key(wid, &event);
                     return;
                 }
+                st.clear_hover();
                 let mods = input::mods(st.modifiers, st.altgr);
                 let action = if input::option_types_char(&event, st.modifiers) {
                     None
@@ -1383,6 +1523,10 @@ impl ApplicationHandler<UserEvent> for App {
                     }
                     pane.write(bytes);
                 }
+            }
+
+            WindowEvent::CursorLeft { .. } => {
+                st.clear_hover();
             }
 
             WindowEvent::CursorMoved { position, .. } => {

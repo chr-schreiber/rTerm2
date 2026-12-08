@@ -6,6 +6,7 @@
 //! linkt – deshalb ohne libc-Crate.
 
 use std::os::fd::RawFd;
+use std::path::PathBuf;
 
 extern "C" {
     fn tcgetpgrp(fd: i32) -> i32;
@@ -57,6 +58,64 @@ pub fn foreground_name(master_fd: RawFd, shell_pid: u32) -> Option<String> {
         .or_else(|| process_name(shell_pid as i32))
 }
 
+/// Arbeitsverzeichnis eines Prozesses (für relative Pfade in Links).
+#[cfg(target_os = "linux")]
+pub fn process_cwd(pid: i32) -> Option<PathBuf> {
+    std::fs::read_link(format!("/proc/{pid}/cwd")).ok()
+}
+
+/// Arbeitsverzeichnis eines Prozesses (für relative Pfade in Links).
+/// `proc_pidinfo(PROC_PIDVNODEPATHINFO)` füllt `struct proc_vnodepathinfo`: zweimal
+/// `vnode_info` (152 Bytes) + Pfad (1024 Bytes); zuerst kommt das Arbeitsverzeichnis.
+#[cfg(target_os = "macos")]
+pub fn process_cwd(pid: i32) -> Option<PathBuf> {
+    use std::os::unix::ffi::OsStrExt;
+    extern "C" {
+        fn proc_pidinfo(
+            pid: i32,
+            flavor: i32,
+            arg: u64,
+            buffer: *mut std::ffi::c_void,
+            buffersize: i32,
+        ) -> i32;
+    }
+    const PROC_PIDVNODEPATHINFO: i32 = 9;
+    const VNODE_INFO_SIZE: usize = 152;
+    const MAXPATHLEN: usize = 1024;
+    const SIZE: usize = 2 * (VNODE_INFO_SIZE + MAXPATHLEN);
+    let mut buf = [0u64; SIZE / 8];
+    // SAFETY: proc_pidinfo schreibt höchstens `buffersize` Bytes in buf.
+    let n = unsafe {
+        proc_pidinfo(
+            pid,
+            PROC_PIDVNODEPATHINFO,
+            0,
+            buf.as_mut_ptr().cast(),
+            SIZE as i32,
+        )
+    };
+    if n as usize != SIZE {
+        return None;
+    }
+    // SAFETY: buf ist SIZE Bytes groß und vollständig initialisiert.
+    let bytes = unsafe { std::slice::from_raw_parts(buf.as_ptr().cast::<u8>(), SIZE) };
+    let path = &bytes[VNODE_INFO_SIZE..VNODE_INFO_SIZE + MAXPATHLEN];
+    let len = path.iter().position(|&b| b == 0)?;
+    (len > 0).then(|| PathBuf::from(std::ffi::OsStr::from_bytes(&path[..len])))
+}
+
+#[cfg(not(any(target_os = "linux", target_os = "macos")))]
+pub fn process_cwd(_pid: i32) -> Option<PathBuf> {
+    None
+}
+
+/// Arbeitsverzeichnis des Vordergrund-Programms, sonst das der Shell.
+pub fn foreground_cwd(master_fd: RawFd, shell_pid: u32) -> Option<PathBuf> {
+    foreground_pgid(master_fd)
+        .and_then(process_cwd)
+        .or_else(|| process_cwd(shell_pid as i32))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -67,6 +126,12 @@ mod tests {
         let me = std::process::id() as i32;
         assert!(process_name(me).is_some_and(|n| !n.is_empty()));
         assert_eq!(process_name(i32::MAX), None);
+    }
+
+    #[test]
+    fn own_cwd() {
+        let me = std::process::id() as i32;
+        assert_eq!(process_cwd(me), std::env::current_dir().ok());
     }
 
     #[test]
