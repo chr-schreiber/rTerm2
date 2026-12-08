@@ -2,6 +2,7 @@ mod app;
 mod clipboard;
 mod config;
 mod copymode;
+mod crt;
 mod font;
 mod gpu;
 mod input;
