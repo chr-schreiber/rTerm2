@@ -61,6 +61,9 @@ App { windows, clipboard, keymap, themes, theme_idx, picker, gpu, poll, crt_on }
 - **Links** (`links.rs` + `links/text.rs`, Text-Teil unit-getestet): URLs (`https`, `http`, `ftp`, `file`, `mailto`), Dateipfade (absolut, `~/`, relativ zum Arbeitsverzeichnis des Vordergrund-Programms, mit `:Zeile:Spalte`; nur wenn die Datei existiert), OSC-8-Hyperlinks (`Cell::hyperlink()`). Wörter über umgebrochene Zeilen hinweg; Satzzeichen und unbalancierte Klammern am Ende abgeschnitten. Hover unterstreicht + Hand-Zeiger; **Ctrl+Klick** (Mac zusätzlich ⌘+Klick) öffnet, auch in mc/htop/vim. Öffnen im Hintergrund-Thread mit Rückfallkette: URL → `xdg-open`/`open`; Datei → Dateimanager mit Markierung (dbus `org.freedesktop.FileManager1.ShowItems`, sonst Ordner; Mac `open -R`).
 - **Zwischenablage / OSC 52** (`clipboard.rs`): `osc52 = "copy"` (Standard) | `"paste"` | `"copy-paste"` | `"off"` → `term::Osc52`. Lesen standardmäßig aus (Sicherheit). `c` → Zwischenablage, `p`/`s` → PRIMARY (Linux) bzw. Zwischenablage (Mac).
 
+## Fenster
+- **Titelleiste** (09.12.2026): `decorations = "full"` (Standard) | `"none"` → `Decorations`-Enum in `config.rs`, in `create_window` `with_decorations(…)`. X11: winit setzt `_MOTIF_WM_HINTS` (Mutter/GNOME beachtet das); Wayland: winit zeichnet keine Client-Rahmen; macOS: randloses Fenster. Kein eigenes Verschieben/Größe ändern (Ziehen über die Tab-Leiste, `drag_window`) und kein Umschalt-Kürzel – bewusst weggelassen, Fenstermanager-Kürzel reichen (GNOME: Super+Ziehen, Alt+F8).
+
 ## Rendering
 - **Canvas** (`renderer::Canvas`): `clear`, `fill`, `tint`, `glyph`; `Highlights { marks, current, link }` – Link wird unterstrichen.
 - **GPU** (`gpu.rs`, `shader.wgsl`): Instanzen, Glyph-Atlas, ein Draw-Call.

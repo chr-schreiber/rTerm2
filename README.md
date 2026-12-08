@@ -94,11 +94,14 @@ theme = "Dracula"   # name (built-in or from ~/.config/rterm2/themes/) or path t
 shell = "/usr/bin/zsh -l"
 padding = 6
 renderer = "auto"   # "auto" (GPU, else CPU), "gpu" or "cpu"
+decorations = "full" # "none": no title bar and window frame
 
 [font]
 path = "/usr/share/fonts/TTF/JetBrainsMono-Regular.ttf"
 size = 14.0
 ```
+
+**Without a title bar:** `decorations = "none"` removes the title bar and window frame (X11, Wayland and macOS; takes effect for new windows after a restart). Move and resize the window through the window manager – in GNOME: Super + drag moves, Super + middle-drag or Alt+F8 resizes, Super+↑ maximizes, Super+←/→ tiles.
 
 ## Keyboard shortcuts
 

@@ -94,11 +94,14 @@ theme = "Dracula"   # Name (eingebaut oder aus ~/.config/rterm2/themes/) oder Pf
 shell = "/usr/bin/zsh -l"
 padding = 6
 renderer = "auto"   # "auto" (GPU, sonst CPU), "gpu" oder "cpu"
+decorations = "full" # "none": ohne Titelleiste und Fensterrahmen
 
 [font]
 path = "/usr/share/fonts/TTF/JetBrainsMono-Regular.ttf"
 size = 14.0
 ```
+
+**Ohne Titelleiste:** `decorations = "none"` entfernt Titelleiste und Fensterrahmen (X11, Wayland und macOS; gilt nach einem Neustart). Verschieben und Größe ändern dann über den Fenstermanager – in GNOME: Super + Ziehen verschiebt, Super + Mittelklick-Ziehen oder Alt+F8 ändert die Größe, Super+↑ maximiert, Super+←/→ legt das Fenster an den Rand.
 
 ## Tastenkürzel
 

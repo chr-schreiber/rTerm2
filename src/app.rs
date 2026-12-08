@@ -17,7 +17,7 @@ use winit::keyboard::{Key, ModifiersState, NamedKey};
 use winit::window::{CursorIcon, Window, WindowId};
 
 use crate::clipboard::{clip_get, clip_set, is_primary, ClipboardReply};
-use crate::config::{Config, APP_NAME};
+use crate::config::{Config, Decorations, APP_NAME};
 use crate::copymode::{CopyState, Outcome};
 use crate::crt;
 use crate::font::FontAtlas;
@@ -695,7 +695,9 @@ impl App {
 
     fn create_window(&mut self, event_loop: &ActiveEventLoop) -> anyhow::Result<()> {
         let attrs = with_app_id(Window::default_attributes().with_title(APP_NAME))
-            .with_inner_size(winit::dpi::LogicalSize::new(900.0, 560.0));
+            .with_inner_size(winit::dpi::LogicalSize::new(900.0, 560.0))
+            // `decorations = "none"`: ohne Titelleiste (Verschieben z. B. mit Super+Ziehen)
+            .with_decorations(self.config.decorations != Decorations::None);
         let window = Arc::new(event_loop.create_window(attrs)?);
         // macOS: Tottasten (Option+N → ~, ^, ´, `) setzt AppKit über die Texteingabe zusammen –
         // das fertige Zeichen kommt als `Ime::Commit`. Unter Linux bleibt IME aus.

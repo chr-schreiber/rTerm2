@@ -38,6 +38,19 @@ pub struct Config {
     /// OSC 52: Zwischenablage für Programme im Terminal – "off", "copy", "paste", "copy-paste"
     pub osc52: Osc52,
     pub links: LinksConfig,
+    /// Fensterrahmen und Titelleiste: "full" (Standard) oder "none"
+    pub decorations: Decorations,
+}
+
+/// `decorations = "full" | "none"`
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Decorations {
+    /// Titelleiste und Rahmen vom Fenstermanager (bzw. unter Wayland von winit gezeichnet)
+    #[default]
+    Full,
+    /// Ohne Titelleiste und Rahmen (X11: Motif-Hinweise, macOS: randloses Fenster)
+    None,
 }
 
 /// `[links]`
@@ -102,6 +115,7 @@ impl Default for Config {
             crt: CrtConfig::default(),
             osc52: Osc52::default(),
             links: LinksConfig::default(),
+            decorations: Decorations::default(),
         }
     }
 }
@@ -165,5 +179,13 @@ mod tests {
         assert!(cfg.links.markdown_viewer);
         let cfg: Config = toml::from_str("[links]\nmarkdown_viewer = false").unwrap();
         assert!(!cfg.links.markdown_viewer);
+    }
+
+    #[test]
+    fn decorations() {
+        assert_eq!(Config::default().decorations, Decorations::Full);
+        let cfg: Config = toml::from_str("decorations = \"none\"").unwrap();
+        assert_eq!(cfg.decorations, Decorations::None);
+        assert!(toml::from_str::<Config>("decorations = \"halb\"").is_err());
     }
 }

@@ -28,6 +28,11 @@ padding = 6
 #           "cpu"  = immer CPU
 renderer = "auto"
 
+# Fensterrahmen und Titelleiste: "full" (Standard) oder "none" (ohne Titelleiste).
+# Ohne Titelleiste verschiebt man das Fenster über den Fenstermanager,
+# in GNOME z. B. mit Super + Ziehen, Größe ändern mit Alt+F8, maximieren mit Super+↑.
+decorations = "full"
+
 # OSC 52: Programme im Terminal (tmux, vim, neovim, auch über SSH) und die Zwischenablage.
 #   "copy"       = dürfen hineinschreiben (Standard)
 #   "paste"      = dürfen sie lesen
