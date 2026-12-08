@@ -1,5 +1,4 @@
-# Baut rterm2 für Linux (Debian-Pakete) und macOS (App-Bündel).
-#
+# Baut rterm2 für Linux (Debian-Pakete)
 # - Push / Pull Request: bauen, testen, Pakete als Artefakte (Actions → Lauf → „Artifacts“)
 # - Tag v*  (z. B. git tag v0.2.0 && git push origin v0.2.0): zusätzlich GitHub-Release mit allen Paketen
 # - Manuell (Actions → Build → Run workflow): bei Auswahl eines Tags unter
@@ -7,7 +6,6 @@
 #
 # Linux: gebaut in Debian 12 (bookworm) – Pakete gegen die ältere glibc laufen auch auf
 # Debian 13 und aktuellen Ubuntu-Versionen.
-# macOS: arm64 (Apple Silicon), ab macOS 11, ad-hoc signiert (nicht notarisiert).
 
 name: Build
 
@@ -87,61 +85,11 @@ jobs:
           path: target/debian/*.deb
           if-no-files-found: error
 
-  macos:
-    name: macOS (arm64)
-    runs-on: macos-latest # Apple Silicon
-
-    steps:
-      - uses: actions/checkout@v5
-
-      - name: Cargo-Cache
-        uses: Swatinem/rust-cache@v2
-        with:
-          key: macos
-
-      - name: Tag passt zur Version in Cargo.toml?
-        if: startsWith(github.ref, 'refs/tags/v')
-        run: |
-          tag="${GITHUB_REF_NAME#v}"
-          version="$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)"
-          if [ "$tag" != "$version" ]; then
-            echo "::error::Tag v$tag passt nicht zu version = \"$version\" in Cargo.toml"
-            exit 1
-          fi
-
-      - name: Tests
-        run: cargo test --release --locked
-
-      - name: Bauen (arm64)
-        env:
-          MACOSX_DEPLOYMENT_TARGET: "11.0"
-        run: |
-          cargo build --release --locked
-          lipo -info target/release/rterm2
-
-      - name: App-Bündel
-        run: make app
-
-      - name: Bündel prüfen und packen
-        run: |
-          plutil -lint target/rTerm2.app/Contents/Info.plist
-          codesign --verify --verbose target/rTerm2.app
-          version="$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)"
-          ditto -c -k --keepParent target/rTerm2.app "target/rTerm2-${version}-macos-arm64.zip"
-          ls -l target/*.zip
-
-      - name: Artefakt hochladen
-        uses: actions/upload-artifact@v5
-        with:
-          name: rterm2-macos-arm64
-          path: target/rTerm2-*-macos-arm64.zip
-          if-no-files-found: error
-
   # Ein einziger Job legt das Release an – sonst kämen sich die Jobs beim Anlegen in die Quere.
   release:
     name: Release
     if: startsWith(github.ref, 'refs/tags/v')
-    needs: [deb, macos]
+    needs: [deb]
     runs-on: ubuntu-24.04
     permissions:
       contents: write
