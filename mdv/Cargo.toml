@@ -1,6 +1,6 @@
 [package]
 name = "mdv"
-version = "0.3.3"
+version = "0.4.0"
 edition = "2021"
 description = "Markdown viewer for the terminal (part of rTerm2): headings, lists, tables, code blocks, clickable OSC 8 links"
 license = "MIT"
