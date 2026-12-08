@@ -7,6 +7,8 @@
 #   make deb             Debian-Paket (target/debian/*.deb, braucht cargo-deb)
 #   make bundle          macOS: App-Bündel target/rTerm2.app
 #   make install-app     macOS: rTerm2.app nach ~/Applications
+#   make tag V=0.3.2     neue Version: Cargo.toml + Cargo.lock, Commit, Tag v0.3.2
+#   make release V=0.3.2 wie tag, danach pushen (GitHub baut Pakete und Release)
 #
 # Systemweit:            sudo make install PREFIX=/usr/local
 # Für Pakete:            make install DESTDIR=/tmp/pkg PREFIX=/usr
@@ -24,7 +26,7 @@ APP     := target/rTerm2.app
 APPDIR_MAC ?= $(HOME)/Applications
 CONFIG_DIR := $(or $(XDG_CONFIG_HOME),$(HOME)/.config)/rterm2
 
-.PHONY: all build debug run test check fmt clippy install uninstall config deb app bundle install-app clean help
+.PHONY: all build debug run test check fmt clippy install uninstall config deb app bundle install-app tag release clean help
 
 all: build
 
@@ -110,6 +112,26 @@ install-app: bundle
 	rm -rf "$(APPDIR_MAC)/rTerm2.app"
 	cp -R "$(APP)" "$(APPDIR_MAC)/"
 	@echo "Installiert: $(APPDIR_MAC)/rTerm2.app"
+
+## tag        Neue Version anlegen: make tag V=0.3.2 (Cargo.toml + Cargo.lock, Commit, Tag v0.3.2)
+tag:
+	@[ -n "$(V)" ] || { echo "Version fehlt: make tag V=X.Y.Z  (aktuell: $(VERSION))"; exit 1; }
+	@echo "$(V)" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+$$' || { echo "Version \"$(V)\": bitte im Format X.Y.Z"; exit 1; }
+	@[ "$(V)" != "$(VERSION)" ] || { echo "Cargo.toml steht schon auf $(V)."; exit 1; }
+	@git diff --quiet && git diff --cached --quiet || { echo "Es gibt nicht committete Änderungen – erst committen oder stashen."; exit 1; }
+	@! git rev-parse -q --verify "refs/tags/v$(V)" >/dev/null || { echo "Tag v$(V) gibt es schon."; exit 1; }
+	@[ "$$(git rev-parse --abbrev-ref HEAD)" = main ] || echo "Hinweis: du bist nicht auf main, sondern auf $$(git rev-parse --abbrev-ref HEAD)."
+	sed -i.bak 's/^version = ".*"/version = "$(V)"/' Cargo.toml && rm Cargo.toml.bak
+	$(CARGO) update -p rterm2 --offline
+	git add Cargo.toml Cargo.lock
+	git commit -m "Version $(V)"
+	git tag -a "v$(V)" -m "rTerm2 $(V)"
+	@echo "Version $(V) angelegt (Tag v$(V)). Hochladen: git push && git push origin v$(V)  – oder gleich: make release V=$(V)"
+
+## release    Wie tag, dann Commit und Tag pushen: GitHub baut die Pakete und das Release
+release: tag
+	git push
+	git push origin "v$(V)"
 
 ## clean      Build-Verzeichnis löschen
 clean:
