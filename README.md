@@ -42,7 +42,7 @@ xattr -dr com.apple.quarantine /Applications/rTerm2.app
 Build it yourself: `make bundle` → `target/rTerm2.app`, or `make install-app` → `~/Applications`.
 
 Differences from Linux:
-- **Same keyboard shortcuts** as on Linux (Ctrl+Shift+…, not ⌘). Option + a character key types its special character like on any Mac (`~ | [ ] { } ≠ …`). That is why Alt+1 … Alt+9 don't switch tabs on a Mac – use Ctrl+Tab / Ctrl+Shift+Tab, or bind e.g. `select_tab_1 = "ctrl+1"` in the config. Option + arrow keys still move between panes.
+- **Same keyboard shortcuts** as on Linux (Ctrl+Shift+…, not ⌘). Option + a character key types its special character like on any Mac (`~ | [ ] { } ≠ …`). That is why Alt+1 … Alt+9 don't switch tabs on a Mac – use Ctrl+Tab / Ctrl+Shift+Tab, or bind e.g. `select_tab_1 = "ctrl+1"` in the config. Option + arrow keys still move between panes. Dead keys work as usual (Option+N, then Space → `~`).
 - **Quit** by closing the last pane or window (Ctrl+Shift+W, `exit`, red button); ⌘Q does nothing.
 - **No PRIMARY selection:** selecting does not copy automatically; middle-click pastes the clipboard.
 - **Config** lives in `~/.config/rterm2/config.toml` as on Linux. Default font: Menlo.
@@ -118,11 +118,12 @@ size = 14.0
 | CRT filter on / off | Ctrl+Shift+R | |
 | Search scrollback | Ctrl+Shift+F | ⌘F |
 | Copy mode | Ctrl+Shift+Space | ⇧⌘C |
+| Open link | Ctrl+click (macOS: ⌘+click too), in copy mode **o** | ⌘+click |
 | Font larger / smaller / reset | Ctrl++ (or Ctrl+=) / Ctrl+- / Ctrl+0 | ⌘+ / ⌘- / ⌘0 |
 
 ## Keyboard search and copy (copy mode)
 
-**Ctrl+Shift+F** searches the scrollback (upwards), **Ctrl+Shift+Space** enters copy mode without a search. A status line appears at the bottom of the pane.
+**Ctrl+Shift+F** searches the scrollback (upwards), **Ctrl+Shift+Space** enters copy mode without a search. A status line with the most important keys appears at the bottom of the pane – or at the top while the cursor is down there.
 
 | Key | Effect |
 |---|---|
@@ -170,7 +171,7 @@ To see how rterm2 interprets a key: `RUST_LOG=rterm2=debug rterm2`.
 - **Enter** applies it and saves `theme = "…"` to `config.toml` (comments and everything else are preserved)
 - **Esc** returns to the previous scheme
 
-Built in: iTerm2 Default, iTerm2 Light, Solarized Dark/Light, Dracula, Gruvbox Dark, Nord, One Dark, Tokyo Night, Catppuccin Mocha.
+Built in: iTerm2 Default, iTerm2 Light, Solarized Dark/Light, Dracula, Gruvbox Dark, Nord, One Dark, Tokyo Night, Catppuccin Mocha, and for the CRT filter the monochrome Green Phosphor and Amber Phosphor.
 
 Your own schemes: every `.itermcolors` file in `~/.config/rterm2/themes/` shows up in the list under its file name (the same name replaces a built-in scheme). More than 450 ready-made schemes are available at https://iterm2colorschemes.com (folder `schemes/`):
 
@@ -204,6 +205,7 @@ Each tab shows the program currently running in the foreground of its active pan
 
 - **Select:** drag; double-click selects a word, triple-click a line. On Linux the selection goes straight to the PRIMARY selection and **middle-click** pastes it (macOS: middle-click pastes the clipboard).
 - **Programs with mouse support** (mc, htop, vim with `mouse=a`) receive clicks, drags and the mouse wheel. Hold **Shift** to select text anyway.
+- **Links:** Ctrl+click opens URLs and files (see [Links](#links)).
 - **Dividers** between panes can be dragged with the mouse.
 - **Mouse wheel** in `less`/`man` (alternate screen without mouse mode) scrolls the content instead of the scrollback.
 
@@ -212,9 +214,10 @@ Each tab shows the program currently running in the foreground of its active pan
 URLs (`https://`, `http://`, `ftp://`, `mailto:`), file paths and OSC 8 hyperlinks (`ls --hyperlink`, gcc, systemd …) are clickable. The link under the mouse is underlined.
 
 - **Ctrl+click** opens it (on macOS ⌘+click works too) – also inside mc, htop and vim.
-- **Without a mouse:** in copy mode, Tab / Shift+Tab jumps between links on screen, **o** opens the one under the cursor.
+- **Without a mouse:** in copy mode, Tab / Shift+Tab jumps between links on screen, **o** (or Enter without a selection) opens the one under the cursor.
 - **URLs** open in the web browser, **files and folders** in the file manager (the file is selected: Finder on macOS, Nautilus/Dolphin/Nemo … on Linux).
 - **Files** are recognized when they exist: absolute, `~/…`, or relative to the working directory of the program in the foreground. `src/app.rs:12:5` (compiler or grep output) works too.
+- **Linux** opens links with `xdg-open` (package `xdg-utils`); files are selected via the `org.freedesktop.FileManager1` interface, otherwise the folder opens.
 
 ## Rendering
 
@@ -225,6 +228,7 @@ By default rterm2 renders on the **GPU** (wgpu: Vulkan, otherwise OpenGL ES on L
 - `renderer = "cpu"`: always CPU (softbuffer)
 - Which GPU is used: `RUST_LOG=rterm2=info rterm2` → line `GPU: …`
 - Force a backend (wgpu): `WGPU_BACKEND=gl rterm2` or `WGPU_BACKEND=vulkan rterm2`
+- With the [CRT filter](#crt-filter) on, the frame is first drawn into a texture and then post-processed by a second shader.
 
 rterm2 prefers the low-power (integrated) GPU.
 
@@ -235,7 +239,7 @@ rterm2 prefers the low-power (integrated) GPU.
 | `main.rs` | startup, load config & theme, winit event loop |
 | `app.rs` | windows, event dispatch, redraw |
 | `tabbar.rs` | draw the tab bar, hit testing |
-| `procname.rs` | foreground program of a pane (`tcgetpgrp` + `/proc` or `proc_name`) – unit-tested |
+| `procname.rs` | foreground program of a pane and its working directory (`tcgetpgrp` + `/proc` or `proc_name`/`proc_pidinfo`) – unit-tested |
 | `clipboard.rs` | clipboard; PRIMARY selection on Linux only |
 | `poll.rs` | when to check: triggers, rate limit, follow-ups – unit-tested |
 | `tab.rs` | panes of a tab, focus, zoom |
@@ -250,7 +254,7 @@ rterm2 prefers the low-power (integrated) GPU.
 | `copymode.rs` | copy mode and search (built on alacritty_terminal's vi mode) |
 | `links.rs` + `links/text.rs` | find links (URLs, files, OSC 8) and open them – unit-tested |
 | `mouse.rs` | pixel → cell, mouse escape sequences (SGR/X10), paste preparation |
-| `input.rs` | winit key → name/modifiers, keys → escape sequences |
+| `input.rs` | winit key → name/modifiers, keys → escape sequences, Option key on macOS |
 | `theme.rs` | color schemes, built-in schemes, scheme library, `.itermcolors` import, 256-color palette |
 | `picker.rs` | state of the scheme picker (filter, cursor) – unit-tested |
 | `overlay.rs` | draws the scheme picker |

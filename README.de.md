@@ -42,7 +42,7 @@ xattr -dr com.apple.quarantine /Applications/rTerm2.app
 Selbst bauen: `make bundle` → `target/rTerm2.app`, oder `make install-app` → `~/Applications`.
 
 Unterschiede zu Linux:
-- **Gleiche Tastenkürzel** wie unter Linux (Ctrl+Shift+…, nicht ⌘). Option + Zeichentaste tippt wie auf jedem Mac das Sonderzeichen (`~ | [ ] { } ≠ …`). Deshalb wechseln Alt+1 … Alt+9 auf dem Mac keine Tabs – dafür Ctrl+Tab / Ctrl+Shift+Tab, oder in der Config z. B. `select_tab_1 = "ctrl+1"` belegen. Option + Pfeiltasten wechseln weiterhin die Pane.
+- **Gleiche Tastenkürzel** wie unter Linux (Ctrl+Shift+…, nicht ⌘). Option + Zeichentaste tippt wie auf jedem Mac das Sonderzeichen (`~ | [ ] { } ≠ …`). Deshalb wechseln Alt+1 … Alt+9 auf dem Mac keine Tabs – dafür Ctrl+Tab / Ctrl+Shift+Tab, oder in der Config z. B. `select_tab_1 = "ctrl+1"` belegen. Option + Pfeiltasten wechseln weiterhin die Pane. Tottasten funktionieren wie gewohnt (Option+N, dann Leertaste → `~`).
 - **Beenden** über das Schließen der letzten Pane bzw. des letzten Fensters (Ctrl+Shift+W, `exit`, roter Knopf); ⌘Q tut nichts.
 - **Keine PRIMARY-Auswahl:** Markieren kopiert nicht automatisch; Mittelklick fügt die Zwischenablage ein.
 - **Config** liegt wie unter Linux in `~/.config/rterm2/config.toml`. Standardschrift: Menlo.
@@ -118,11 +118,12 @@ size = 14.0
 | CRT-Filter an / aus | Ctrl+Shift+R | |
 | Im Verlauf suchen | Ctrl+Shift+F | ⌘F |
 | Copy-Mode | Ctrl+Shift+Space | ⇧⌘C |
+| Link öffnen | Ctrl+Klick (macOS: auch ⌘+Klick), im Copy-Mode **o** | ⌘+Klick |
 | Schrift größer / kleiner / zurücksetzen | Ctrl++ (bzw. Ctrl+=) / Ctrl+- / Ctrl+0 | ⌘+ / ⌘- / ⌘0 |
 
 ## Suchen und Kopieren per Tastatur (Copy-Mode)
 
-**Ctrl+Shift+F** sucht im Verlauf (nach oben), **Ctrl+Shift+Space** startet den Copy-Mode ohne Suche. Unten in der Pane erscheint eine Statuszeile.
+**Ctrl+Shift+F** sucht im Verlauf (nach oben), **Ctrl+Shift+Space** startet den Copy-Mode ohne Suche. Unten in der Pane erscheint eine Statuszeile mit den wichtigsten Tasten – oben, solange der Cursor unten steht.
 
 | Taste | Wirkung |
 |---|---|
@@ -170,7 +171,7 @@ Welche Taste rterm2 wie sieht: `RUST_LOG=rterm2=debug rterm2`.
 - **Enter** übernimmt und speichert `theme = "…"` in der `config.toml` (Kommentare und Rest bleiben erhalten)
 - **Esc** kehrt zum vorherigen Schema zurück
 
-Eingebaut: iTerm2 Default, iTerm2 Light, Solarized Dark/Light, Dracula, Gruvbox Dark, Nord, One Dark, Tokyo Night, Catppuccin Mocha.
+Eingebaut: iTerm2 Default, iTerm2 Light, Solarized Dark/Light, Dracula, Gruvbox Dark, Nord, One Dark, Tokyo Night, Catppuccin Mocha, dazu für den CRT-Filter die einfarbigen Green Phosphor und Amber Phosphor.
 
 Eigene Schemas: jede `.itermcolors`-Datei in `~/.config/rterm2/themes/` erscheint unter ihrem Dateinamen in der Liste (gleicher Name ersetzt ein eingebautes Schema). Über 450 fertige Schemas gibt es unter https://iterm2colorschemes.com (Ordner `schemes/`):
 
@@ -204,6 +205,7 @@ Jeder Tab zeigt das Programm, das in seiner aktiven Pane gerade im Vordergrund l
 
 - **Markieren:** ziehen; Doppelklick = Wort, Dreifachklick = Zeile. Unter Linux landet Markiertes sofort in der PRIMARY-Auswahl, **Mittelklick** fügt sie ein (macOS: Mittelklick fügt die Zwischenablage ein).
 - **Programme mit Mausunterstützung** (mc, htop, vim mit `mouse=a`) bekommen Klicks, Ziehen und Mausrad. Mit **Shift** gedrückt markiert man trotzdem Text.
+- **Links:** Ctrl+Klick öffnet URLs und Dateien (siehe [Links](#links)).
 - **Trennlinien** zwischen Panes lassen sich mit der Maus ziehen.
 - **Mausrad** in `less`/`man` (Vollbild ohne Mausmodus) scrollt den Inhalt statt des Scrollbacks.
 
@@ -212,9 +214,10 @@ Jeder Tab zeigt das Programm, das in seiner aktiven Pane gerade im Vordergrund l
 URLs (`https://`, `http://`, `ftp://`, `mailto:`), Dateipfade und OSC-8-Hyperlinks (`ls --hyperlink`, gcc, systemd …) sind klickbar. Der Link unter der Maus wird unterstrichen.
 
 - **Ctrl+Klick** öffnet ihn (auf dem Mac geht auch ⌘+Klick) – auch in mc, htop und vim.
-- **Ohne Maus:** Im Copy-Mode springt Tab / Shift+Tab von Link zu Link, **o** öffnet den unter dem Cursor.
+- **Ohne Maus:** Im Copy-Mode springt Tab / Shift+Tab von Link zu Link, **o** (oder Enter ohne Markierung) öffnet den unter dem Cursor.
 - **URLs** öffnen sich im Webbrowser, **Dateien und Ordner** im Dateimanager, die Datei ist dort markiert (Finder auf dem Mac, Nautilus/Dolphin/Nemo … unter Linux).
 - **Dateien** werden erkannt, wenn es sie gibt: absolut, `~/…` oder relativ zum Arbeitsverzeichnis des Programms im Vordergrund. `src/app.rs:12:5` (Compiler- oder grep-Ausgabe) geht auch.
+- **Linux** öffnet Links mit `xdg-open` (Paket `xdg-utils`); Dateien markiert der Dateimanager über die Schnittstelle `org.freedesktop.FileManager1`, sonst öffnet sich der Ordner.
 
 ## Rendering
 
@@ -225,6 +228,7 @@ rterm2 zeichnet standardmäßig auf der **GPU** (wgpu: unter Linux Vulkan, sonst
 - `renderer = "cpu"`: immer CPU (softbuffer)
 - Welche GPU genutzt wird: `RUST_LOG=rterm2=info rterm2` → Zeile `GPU: …`
 - Backend erzwingen (wgpu): `WGPU_BACKEND=gl rterm2` bzw. `WGPU_BACKEND=vulkan rterm2`
+- Mit eingeschaltetem [CRT-Filter](#crt-filter) wird das Bild erst in eine Textur gezeichnet und dann von einem zweiten Shader nachbearbeitet.
 
 rterm2 bevorzugt die stromsparende (integrierte) GPU.
 
@@ -235,22 +239,22 @@ rterm2 bevorzugt die stromsparende (integrierte) GPU.
 | `main.rs` | Start, Config & Theme laden, winit-Eventloop |
 | `app.rs` | Fenster, Event-Verteilung, Redraw |
 | `tabbar.rs` | Tab-Leiste zeichnen, Klick-Erkennung |
-| `procname.rs` | Vordergrund-Programm einer Pane (`tcgetpgrp` + `/proc` bzw. `proc_name`) – unit-getestet |
+| `procname.rs` | Vordergrund-Programm einer Pane und sein Arbeitsverzeichnis (`tcgetpgrp` + `/proc` bzw. `proc_name`/`proc_pidinfo`) – unit-getestet |
 | `clipboard.rs` | Zwischenablage; PRIMARY-Auswahl nur unter Linux |
 | `poll.rs` | Wann abgefragt wird: Anlässe, Rate-Limit, Nachfassen – unit-getestet |
 | `tab.rs` | Panes eines Tabs, Fokus, Zoom |
 | `layout.rs` | Split-Baum, Layout in Rechtecke, Nachbarsuche – unit-getestet |
 | `pane.rs` | PTY + `Term` + Event-Proxy (eine Pane = ein Terminal) |
 | `gpu.rs` + `shader.wgsl` | GPU-Renderer: Glyph-Atlas, Instanzen, ein Draw-Call |
-| `crt.rs` + `crt.wgsl` | CRT-Filter: Nachbearbeitung, Wölbung für die Maus – Unit-Tests |
+| `crt.rs` + `crt.wgsl` | CRT-Filter: Nachbearbeitung, Wölbung für die Maus – unit-getestet |
 | `quad.rs` | Beschneiden, Atlas-Packer, sRGB – unit-getestet |
 | `renderer.rs` | `Canvas`-Schnittstelle, CPU-Framebuffer, Terminal zeichnen |
 | `font.rs` | Schrift laden, Zellgröße, Glyph-Cache |
 | `keymap.rs` | Aktionen, Standard-Kürzel, `[keybindings]` – unit-getestet |
 | `copymode.rs` | Copy-Mode und Suche (auf dem vi-Modus von alacritty_terminal) |
-| `links.rs` + `links/text.rs` | Links finden (URLs, Dateien, OSC 8) und öffnen – Unit-Tests |
+| `links.rs` + `links/text.rs` | Links finden (URLs, Dateien, OSC 8) und öffnen – unit-getestet |
 | `mouse.rs` | Pixel → Zelle, Maus-Escape-Sequenzen (SGR/X10), Paste-Aufbereitung |
-| `input.rs` | winit-Taste → Name/Modifikatoren, Tasten → Escape-Sequenzen |
+| `input.rs` | winit-Taste → Name/Modifikatoren, Tasten → Escape-Sequenzen, Option-Taste auf dem Mac |
 | `theme.rs` | Farbschema, eingebaute Schemas, Schema-Bibliothek, `.itermcolors`-Import, 256-Farben-Palette |
 | `picker.rs` | Zustand der Schema-Auswahl (Filter, Cursor) – unit-getestet |
 | `overlay.rs` | Zeichnet die Schema-Auswahl |
