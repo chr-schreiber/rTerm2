@@ -9,6 +9,7 @@ mod input;
 mod keymap;
 mod layout;
 mod links;
+mod markdown;
 mod mouse;
 mod overlay;
 mod pane;

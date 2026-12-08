@@ -1,0 +1,21 @@
+[package]
+name = "mdv"
+version = "0.3.3"
+edition = "2021"
+description = "Markdown viewer for the terminal (part of rTerm2): headings, lists, tables, code blocks, clickable OSC 8 links"
+license = "MIT"
+readme = "../README.md"
+keywords = ["markdown", "terminal", "viewer", "cli"]
+categories = ["command-line-utilities"]
+
+[[bin]]
+name = "mdv"
+path = "src/main.rs"
+
+[dependencies]
+# Markdown-Parser (CommonMark + GFM); ohne HTML-Ausgabe und ohne dessen CLI
+pulldown-cmark = { version = "0.13", default-features = false }
+# Anzeigebreite von Zeichen (CJK, Emoji = 2 Spalten)
+unicode-width = "0.2"
+# Terminalbreite (ioctl TIOCGWINSZ)
+libc = "0.2"

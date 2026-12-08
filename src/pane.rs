@@ -63,6 +63,24 @@ impl Dimensions for GridSize {
     }
 }
 
+/// Programm, das in einer neuen Pane läuft (statt der Login-Shell).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Command {
+    pub program: String,
+    pub args: Vec<String>,
+}
+
+impl Command {
+    /// `shell = "/usr/bin/fish -l"` aus der Config: an Leerzeichen getrennt.
+    pub fn parse(line: &str) -> Option<Self> {
+        let mut parts = line.split_whitespace().map(String::from);
+        Some(Self {
+            program: parts.next()?,
+            args: parts.collect(),
+        })
+    }
+}
+
 /// Ein Terminal = ein PTY + Terminalzustand. Später Blatt im Split-Baum.
 pub struct Pane {
     pub id: PaneId,
@@ -84,7 +102,7 @@ impl Pane {
         id: PaneId,
         proxy: EventLoopProxy<UserEvent>,
         size: WindowSize,
-        shell: Option<&str>,
+        command: Option<Command>,
         osc52: Osc52,
     ) -> anyhow::Result<Self> {
         let listener = EventProxy { proxy, pane: id };
@@ -102,11 +120,8 @@ impl Pane {
         if std::env::current_dir().is_ok_and(|d| d == Path::new("/")) {
             options.working_directory = dirs::home_dir();
         }
-        if let Some(shell) = shell {
-            let mut parts = shell.split_whitespace().map(String::from);
-            if let Some(program) = parts.next() {
-                options.shell = Some(tty::Shell::new(program, parts.collect()));
-            }
+        if let Some(c) = command {
+            options.shell = Some(tty::Shell::new(c.program, c.args));
         }
 
         let pty = tty::new(&options, size, id.0)?;

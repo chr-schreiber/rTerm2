@@ -59,15 +59,21 @@ jobs:
             echo "::error::Tag v$tag passt nicht zu version = \"$version\" in Cargo.toml"
             exit 1
           fi
+          mdv="$(sed -n 's/^version = "\(.*\)"/\1/p' mdv/Cargo.toml | head -1)"
+          if [ "$tag" != "$mdv" ]; then
+            echo "::error::Tag v$tag passt nicht zu version = \"$mdv\" in mdv/Cargo.toml"
+            exit 1
+          fi
 
+      # --workspace: rterm2 und mdv (Markdown-Viewer)
       - name: Tests
-        run: cargo test --release --locked
+        run: cargo test --release --locked --workspace
 
       - name: cargo-deb installieren
         run: cargo install cargo-deb --locked
 
       - name: Release-Build
-        run: cargo build --release --locked
+        run: cargo build --release --locked --workspace
 
       - name: Paket bauen
         run: cargo deb --no-build

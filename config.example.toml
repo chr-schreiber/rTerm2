@@ -60,6 +60,16 @@ scanlines = 0.35    # 0 … 1
 glow = 0.3          # Nachleuchten, 0 … 1
 
 
+# ─── Links ──────────────────────────────────────────────────────────────────
+#
+# Ctrl+Klick (bzw. Copy-Mode o) öffnet URLs im Browser und Dateien im Dateimanager.
+
+[links]
+# Markdown-Dateien (.md, .markdown) stattdessen gerendert in einer neuen Pane rechts
+# anzeigen: mdv DATEI | less -R, schließen mit q. Braucht das Programm mdv (kommt mit).
+markdown_viewer = true
+
+
 # ─── Tastenkürzel ───────────────────────────────────────────────────────────
 #
 # Ein Eintrag ERSETZT alle Standard-Kürzel seiner Aktion – soll ein altes Kürzel

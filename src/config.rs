@@ -37,6 +37,24 @@ pub struct Config {
     pub crt: CrtConfig,
     /// OSC 52: Zwischenablage für Programme im Terminal – "off", "copy", "paste", "copy-paste"
     pub osc52: Osc52,
+    pub links: LinksConfig,
+}
+
+/// `[links]`
+#[derive(Debug, Deserialize)]
+#[serde(default)]
+pub struct LinksConfig {
+    /// Ctrl+Klick auf eine `.md`-Datei zeigt sie gerendert (mdv) in einer neuen Pane rechts,
+    /// statt sie im Dateimanager zu markieren.
+    pub markdown_viewer: bool,
+}
+
+impl Default for LinksConfig {
+    fn default() -> Self {
+        Self {
+            markdown_viewer: true,
+        }
+    }
 }
 
 /// `"ctrl+d"` oder `["ctrl+d", "super+d"]`
@@ -83,6 +101,7 @@ impl Default for Config {
             keybindings: HashMap::new(),
             crt: CrtConfig::default(),
             osc52: Osc52::default(),
+            links: LinksConfig::default(),
         }
     }
 }
@@ -133,5 +152,18 @@ fn expand_tilde(p: PathBuf) -> PathBuf {
     match p.strip_prefix("~") {
         Ok(rest) => dirs::home_dir().map(|h| h.join(rest)).unwrap_or(p),
         Err(_) => p,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn example_config_parses() {
+        let cfg: Config = toml::from_str(include_str!("../config.example.toml")).unwrap();
+        assert!(cfg.links.markdown_viewer);
+        let cfg: Config = toml::from_str("[links]\nmarkdown_viewer = false").unwrap();
+        assert!(!cfg.links.markdown_viewer);
     }
 }

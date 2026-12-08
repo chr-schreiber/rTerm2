@@ -26,9 +26,10 @@ use crate::input;
 use crate::keymap::{Action, Keymap};
 use crate::layout::{Divider, SplitDir};
 use crate::links::{self, Link};
+use crate::markdown;
 use crate::mouse;
 use crate::overlay;
-use crate::pane::{Pane, PaneId};
+use crate::pane::{self, Pane, PaneId};
 use crate::persist;
 use crate::picker::ThemePicker;
 use crate::poll::{self, PollSchedule};
@@ -630,18 +631,66 @@ impl App {
         }
     }
 
+    /// Neue Pane mit der Shell aus der Config (bzw. der Login-Shell).
     fn spawn_pane(&mut self, size: WindowSize) -> anyhow::Result<Pane> {
+        let shell = self.config.shell.as_deref().and_then(pane::Command::parse);
+        self.spawn_pane_with(size, shell)
+    }
+
+    /// Neue Pane mit einem bestimmten Programm (`None` = Login-Shell).
+    fn spawn_pane_with(
+        &mut self,
+        size: WindowSize,
+        command: Option<pane::Command>,
+    ) -> anyhow::Result<Pane> {
         let id = PaneId(self.next_pane_id);
         self.next_pane_id += 1;
         // Direkt nach dem Start läuft die Shell evtl. noch nicht (/proc meldet dann noch rterm2)
         self.poll.follow_up(Instant::now());
-        Pane::spawn(
-            id,
-            self.proxy.clone(),
-            size,
-            self.config.shell.as_deref(),
-            self.config.osc52,
-        )
+        Pane::spawn(id, self.proxy.clone(), size, command, self.config.osc52)
+    }
+
+    /// Fokussierte Pane teilen; `command` = Programm der neuen Pane (`None` = Shell).
+    fn split_pane(&mut self, wid: WindowId, dir: SplitDir, command: Option<pane::Command>) {
+        let padding = self.config.padding;
+        let Some(st) = self.windows.get(&wid) else {
+            return;
+        };
+        // Gleich mit der endgültigen Größe starten (relayout() setzt sie danach ohnehin)
+        let rect = st.tab().split_rect(dir, st.content_area());
+        let size = grid_size(rect, &st.font, padding);
+        let pane = match command {
+            Some(c) => self.spawn_pane_with(size, Some(c)),
+            None => self.spawn_pane(size),
+        };
+        match pane {
+            Ok(pane) => {
+                let st = self.windows.get_mut(&wid).unwrap();
+                st.tab_mut().split(dir, pane);
+                st.relayout(padding);
+                st.update_title();
+            }
+            Err(e) => log::error!("Neue Pane: {e:#}"),
+        }
+    }
+
+    /// Link öffnen. Markdown-Dateien gerendert in einer neuen Pane rechts (mdv + less),
+    /// alles andere wie bisher im Browser bzw. Dateimanager.
+    fn open_link(&mut self, wid: WindowId, target: &links::Target) {
+        if let links::Target::Path(path) = target {
+            if self.config.links.markdown_viewer && markdown::is_markdown(path) {
+                match markdown::find_mdv() {
+                    Some(mdv) => {
+                        log::info!("Markdown anzeigen: {}", path.display());
+                        let cmd = markdown::viewer_command(&mdv, path);
+                        self.split_pane(wid, SplitDir::Right, Some(cmd));
+                        return;
+                    }
+                    None => log::warn!("mdv nicht gefunden (weder neben rterm2 noch im PATH)"),
+                }
+            }
+        }
+        links::open(target);
     }
 
     fn create_window(&mut self, event_loop: &ActiveEventLoop) -> anyhow::Result<()> {
@@ -733,23 +782,7 @@ impl App {
                 st.select_tab((st.active + n - 1) % n);
             }
             Action::SelectTab(i) => st.select_tab(i),
-            Action::Split(dir) => {
-                let mut size = st.tab().focused_pane().size();
-                // Startgröße grob halbieren; relayout() setzt danach die exakte Größe.
-                match dir {
-                    SplitDir::Right => size.num_cols = (size.num_cols / 2).max(2),
-                    SplitDir::Down => size.num_lines = (size.num_lines / 2).max(1),
-                }
-                match self.spawn_pane(size) {
-                    Ok(pane) => {
-                        let st = self.windows.get_mut(&wid).unwrap();
-                        st.tab_mut().split(dir, pane);
-                        st.relayout(padding);
-                        st.update_title();
-                    }
-                    Err(e) => log::error!("Neue Pane: {e:#}"),
-                }
-            }
+            Action::Split(dir) => self.split_pane(wid, dir, None),
             Action::ClosePane => {
                 let id = st.tab().focused;
                 self.close_pane(event_loop, id);
@@ -875,12 +908,13 @@ impl App {
             }
             outcome
         };
+        let mut open = None;
         match outcome {
             Outcome::Stay => {}
             Outcome::Exit => st.copy = None,
             Outcome::Open(link) => {
                 st.copy = None;
-                links::open(&link.target);
+                open = Some(link.target);
             }
             Outcome::Yank(text) => {
                 st.copy = None;
@@ -889,6 +923,9 @@ impl App {
             }
         }
         st.window.request_redraw();
+        if let Some(target) = open {
+            self.open_link(wid, &target);
+        }
     }
 
     fn mouse_button(
@@ -1006,7 +1043,7 @@ impl App {
             let point = mouse::grid_point(col, row, term.grid().display_offset());
             if let Some(link) = links::link_at(&*term, point, pane.cwd().as_deref()) {
                 drop(term);
-                links::open(&link.target);
+                self.open_link(wid, &link.target);
                 return;
             }
         }

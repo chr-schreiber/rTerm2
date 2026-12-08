@@ -15,6 +15,7 @@ Terminal-Emulator für Linux (X11 und Wayland) und macOS in Rust, inspiriert von
 - **Suche im Verlauf** und **Copy-Mode** (vim-artig) – Text markieren und kopieren ohne Maus
 - **CRT-Filter** (Ctrl+Shift+R): gewölbtes Glas, Scanlines, Leuchten – wie ein alter Röhrenmonitor
 - **Klickbare Links** wie in iTerm2: URLs, Dateipfade und OSC-8-Hyperlinks – Ctrl+Klick oder im Copy-Mode
+- **Markdown-Viewer `mdv`:** Ctrl+Klick auf eine `.md`-Datei zeigt sie gerendert in einer neuen Pane – oder `mdv README.md` in jedem Terminal
 - **Zwischenablage per OSC 52:** Kopieren in tmux, vim oder über SSH landet in der lokalen Zwischenablage (Linux und macOS)
 - **Eigene Tastenkürzel** in der `config.toml`
 - **Tab-Titel** zeigen das laufende Programm der aktiven Pane (`zsh`, `nvim`, `htop` …)
@@ -52,7 +53,7 @@ Unterschiede zu Linux:
 
 ```sh
 make              # Release-Build
-make install      # nach ~/.local/bin + Startmenü-Eintrag (systemweit: sudo make install PREFIX=/usr/local)
+make install      # rterm2 + mdv nach ~/.local/bin, Startmenü-Eintrag (systemweit: sudo make install PREFIX=/usr/local)
 make config       # Config-Vorlage nach ~/.config/rterm2/config.toml (überschreibt nichts)
 make uninstall    # wieder entfernen, die eigene Config bleibt
 make help         # alle Ziele: run, test, check, fmt, clippy, deb, bundle, clean …
@@ -74,6 +75,7 @@ Ohne make installieren:
 
 ```sh
 cargo install --path .                                                     # Programm nach ~/.cargo/bin/rterm2
+cargo install --path mdv                                                   # Markdown-Viewer ~/.cargo/bin/mdv
 install -Dm644 rterm2.desktop ~/.local/share/applications/rterm2.desktop   # Eintrag im Startmenü
 ```
 
@@ -230,9 +232,29 @@ URLs (`https://`, `http://`, `ftp://`, `mailto:`), Dateipfade und OSC-8-Hyperlin
 
 - **Ctrl+Klick** öffnet ihn (auf dem Mac geht auch ⌘+Klick) – auch in mc, htop und vim.
 - **Ohne Maus:** Im Copy-Mode springt Tab / Shift+Tab von Link zu Link, **o** (oder Enter ohne Markierung) öffnet den unter dem Cursor.
+- **Markdown-Dateien** (`.md`, `.markdown`) öffnen sich gerendert in einer neuen Pane rechts (siehe [Markdown-Viewer](#markdown-viewer-mdv)).
 - **URLs** öffnen sich im Webbrowser, **Dateien und Ordner** im Dateimanager, die Datei ist dort markiert (Finder auf dem Mac, Nautilus/Dolphin/Nemo … unter Linux).
 - **Dateien** werden erkannt, wenn es sie gibt: absolut, `~/…` oder relativ zum Arbeitsverzeichnis des Programms im Vordergrund. `src/app.rs:12:5` (Compiler- oder grep-Ausgabe) geht auch.
 - **Linux** öffnet Links mit `xdg-open` (Paket `xdg-utils`); Dateien markiert der Dateimanager über die Schnittstelle `org.freedesktop.FileManager1`, sonst öffnet sich der Ordner.
+
+## Markdown-Viewer (mdv)
+
+`mdv` zeigt Markdown im Terminal an – ein eigenes kleines Programm ohne Grafik-Abhängigkeiten, läuft also auch über SSH und in jedem anderen Terminal:
+
+```sh
+mdv README.md               # gerendert ausgeben
+mdv README.md | less -R     # zum Blättern
+curl -s https://…/README.md | mdv
+```
+
+- Überschriften, *Hervorhebungen*, Listen und Aufgabenlisten (☐/☑), Zitate und GitHub-Hinweise (`> [!NOTE]`), Code-Blöcke im Rahmen (ohne Syntax-Highlighting), Tabellen mit Rahmen, Fußnoten. Front-Matter und HTML-Kommentare werden übersprungen.
+- Farben sind die 16 ANSI-Farben – es gilt also das aktive Farbschema.
+- **Links** werden zu OSC-8-Hyperlinks und sind in rterm2 klickbar. Relative Links (`./docs/setup.md`) zeigen auf die Datei neben dem Dokument – so klickt man sich von einer Markdown-Datei zur nächsten.
+- **In rterm2:** Ctrl+Klick auf eine `.md`-Datei (oder **o** im Copy-Mode) öffnet `mdv DATEI | less -R` in einer neuen Pane rechts; **q** schließt sie. Abschalten mit `[links] markdown_viewer = false` (dann wird die Datei wie bisher im Dateimanager markiert).
+- Escape-Sequenzen in der Datei werden entfernt – eine Markdown-Datei kann dem Terminal keine eigenen Steuersequenzen schicken.
+- Optionen: `-w N` Breite (Standard: Terminalbreite), `--max-width N` Grenze für Fließtext (Standard 100, `0` = keine), `--color always|never|auto`, `--no-links` (URL in Klammern statt OSC 8; für `less` vor Version 566), `NO_COLOR`. `mdv --help` zeigt alles.
+- Der Text wird beim Start einmal umbrochen; nach dem Ändern der Pane-Größe neu öffnen.
+- Nur den Viewer bauen (z. B. auf einem Server): `cargo build --release -p mdv` → `target/release/mdv`.
 
 ## Rendering
 
@@ -248,6 +270,8 @@ rterm2 zeichnet standardmäßig auf der **GPU** (wgpu: unter Linux Vulkan, sonst
 rterm2 bevorzugt die stromsparende (integrierte) GPU.
 
 ## Aufbau
+
+Dateien in `src/`, sofern nicht anders angegeben.
 
 | Datei | Aufgabe |
 |---|---|
@@ -275,9 +299,14 @@ rterm2 bevorzugt die stromsparende (integrierte) GPU.
 | `overlay.rs` | Zeichnet die Schema-Auswahl |
 | `persist.rs` | Schreibt `theme = …` in die config.toml zurück – unit-getestet |
 | `config.rs` | TOML-Konfiguration |
+| `markdown.rs` | `.md`-Links in mdv öffnen: `mdv` finden, Viewer-Befehl – unit-getestet |
+| `mdv/src/render.rs` | Markdown-Viewer: pulldown-cmark-Ereignisse → Zeilen mit Präfixen (Zitate, Listen), Code-Blöcke, Links – unit-getestet |
+| `mdv/src/wrap.rs`, `table.rs`, `style.rs` | Umbruch nach Anzeigebreite, Tabellen, SGR-/OSC-8-Ausgabe und Bereinigung – unit-getestet |
+| `mdv/src/main.rs` | mdv-Befehlszeile, Terminalbreite, Ein-/Ausgabe |
 
 ## Danksagung
 
+- **[pulldown-cmark](https://github.com/pulldown-cmark/pulldown-cmark)** (MIT) liest das Markdown für mdv.
 - **[alacritty](https://github.com/alacritty/alacritty)** – rterm2 nutzt `alacritty_terminal` (Apache-2.0) für Escape-Sequenzen, Grid, Scrollback, Markierung, vi-Modus und Suche.
 - **[iTerm2](https://github.com/gnachman/iTerm2)** – Vorbild für Bedienung, Tastenkürzel, das `.itermcolors`-Format und die Erkennung des laufenden Programms. Es wurde kein Code übernommen.
 - Die eingebauten Farbschemas (Solarized, Dracula, Gruvbox, Nord, One Dark, Tokyo Night, Catppuccin) stammen von ihren jeweiligen Autoren.

@@ -183,7 +183,8 @@ enum ResizeState {
     Done,
 }
 
-fn split_rect(r: Rect, dir: SplitDir, ratio: f32) -> (Rect, Rect, Rect) {
+/// Teilt `r` in (a, Trennlinie, b).
+pub fn split_rect(r: Rect, dir: SplitDir, ratio: f32) -> (Rect, Rect, Rect) {
     match dir {
         SplitDir::Right => {
             let avail = r.w.saturating_sub(DIVIDER);

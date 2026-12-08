@@ -41,6 +41,19 @@ impl Tab {
         &self.panes[&self.focused]
     }
 
+    /// Rechteck, das eine neue Pane beim Teilen der fokussierten Pane bekäme. So startet ein
+    /// Programm gleich mit der richtigen Größe (mdv liest die Breite nur einmal).
+    pub fn split_rect(&self, dir: SplitDir, area: Rect) -> Rect {
+        // split() hebt den Zoom auf → Layout ohne Zoom
+        let (mut panes, mut dividers) = (Vec::new(), Vec::new());
+        self.tree.layout(area, &mut panes, &mut dividers);
+        let rect = panes
+            .into_iter()
+            .find(|(id, _)| *id == self.focused)
+            .map_or(area, |(_, r)| r);
+        layout::split_rect(rect, dir, 0.5).2
+    }
+
     /// Teilt die fokussierte Pane; die neue Pane bekommt den Fokus.
     pub fn split(&mut self, dir: SplitDir, new: Pane) {
         let id = new.id;

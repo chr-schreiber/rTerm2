@@ -15,6 +15,7 @@ iTerm2-inspired terminal emulator for Linux (X11 and Wayland) and macOS, written
 - **Scrollback search** and a vim-style **copy mode** – select and copy text without a mouse
 - **CRT filter** (Ctrl+Shift+R): curved glass, scanlines, glow – like an old tube monitor
 - **Clickable links** like in iTerm2: URLs, file paths and OSC 8 hyperlinks – Ctrl+click or from copy mode
+- **Markdown viewer `mdv`:** Ctrl+click on a `.md` file shows it rendered in a new pane – or run `mdv README.md` in any terminal
 - **OSC 52 clipboard:** copying in tmux, vim or over SSH lands in the local clipboard (Linux and macOS)
 - **Custom keybindings** in `config.toml`
 - **Tab titles** show the program running in the active pane (`zsh`, `nvim`, `htop` …)
@@ -52,7 +53,7 @@ Differences from Linux:
 
 ```sh
 make              # release build
-make install      # to ~/.local/bin + menu entry (system-wide: sudo make install PREFIX=/usr/local)
+make install      # rterm2 + mdv to ~/.local/bin, menu entry (system-wide: sudo make install PREFIX=/usr/local)
 make config       # copy the config template to ~/.config/rterm2/config.toml (never overwrites)
 make uninstall    # remove again, your own config stays
 make help         # all targets: run, test, check, fmt, clippy, deb, bundle, clean …
@@ -74,6 +75,7 @@ Installing without make:
 
 ```sh
 cargo install --path .                                                     # binary to ~/.cargo/bin/rterm2
+cargo install --path mdv                                                   # Markdown viewer ~/.cargo/bin/mdv
 install -Dm644 rterm2.desktop ~/.local/share/applications/rterm2.desktop   # application menu entry
 ```
 
@@ -230,9 +232,29 @@ URLs (`https://`, `http://`, `ftp://`, `mailto:`), file paths and OSC 8 hyperlin
 
 - **Ctrl+click** opens it (on macOS ⌘+click works too) – also inside mc, htop and vim.
 - **Without a mouse:** in copy mode, Tab / Shift+Tab jumps between links on screen, **o** (or Enter without a selection) opens the one under the cursor.
+- **Markdown files** (`.md`, `.markdown`) open rendered in a new pane to the right (see [Markdown viewer](#markdown-viewer-mdv)).
 - **URLs** open in the web browser, **files and folders** in the file manager (the file is selected: Finder on macOS, Nautilus/Dolphin/Nemo … on Linux).
 - **Files** are recognized when they exist: absolute, `~/…`, or relative to the working directory of the program in the foreground. `src/app.rs:12:5` (compiler or grep output) works too.
 - **Linux** opens links with `xdg-open` (package `xdg-utils`); files are selected via the `org.freedesktop.FileManager1` interface, otherwise the folder opens.
+
+## Markdown viewer (mdv)
+
+`mdv` renders Markdown for the terminal – a separate small program without graphics dependencies, so it also works over SSH and in any other terminal:
+
+```sh
+mdv README.md               # print rendered
+mdv README.md | less -R     # page through it
+curl -s https://…/README.md | mdv
+```
+
+- Headings, *emphasis*, lists and task lists (☐/☑), quotes and GitHub alerts (`> [!NOTE]`), code blocks in a frame (no syntax highlighting), tables with borders, footnotes. Front matter and HTML comments are skipped.
+- Colors are the 16 ANSI colors, so the active color scheme applies.
+- **Links** become OSC 8 hyperlinks – clickable in rterm2. Relative links (`./docs/setup.md`) point to the file next to the document, so you can click from one Markdown file to the next.
+- **In rterm2:** Ctrl+click on a `.md` file (or **o** in copy mode) opens `mdv FILE | less -R` in a new pane to the right; **q** closes it. Turn it off with `[links] markdown_viewer = false` (then the file is selected in the file manager as before).
+- Escape sequences inside the file are removed – a Markdown file cannot send its own control sequences to the terminal.
+- Options: `-w N` width (default: terminal width), `--max-width N` limit for running text (default 100, `0` = none), `--color always|never|auto`, `--no-links` (URL in parentheses instead of OSC 8; for old `less` versions before 566), `NO_COLOR`. `mdv --help` lists everything.
+- The text is wrapped once at startup; after resizing the pane, open it again.
+- Build only the viewer (e.g. on a server): `cargo build --release -p mdv` → `target/release/mdv`.
 
 ## Rendering
 
@@ -248,6 +270,8 @@ By default rterm2 renders on the **GPU** (wgpu: Vulkan, otherwise OpenGL ES on L
 rterm2 prefers the low-power (integrated) GPU.
 
 ## Code structure
+
+Files in `src/` unless noted otherwise.
 
 | File | Purpose |
 |---|---|
@@ -275,9 +299,14 @@ rterm2 prefers the low-power (integrated) GPU.
 | `overlay.rs` | draws the scheme picker |
 | `persist.rs` | writes `theme = …` back to config.toml – unit-tested |
 | `config.rs` | TOML configuration |
+| `markdown.rs` | open `.md` links in mdv: find `mdv`, viewer command – unit-tested |
+| `mdv/src/render.rs` | Markdown viewer: pulldown-cmark events → lines with prefixes (quotes, lists), code blocks, links – unit-tested |
+| `mdv/src/wrap.rs`, `table.rs`, `style.rs` | wrapping by display width, tables, SGR/OSC 8 output and sanitizing – unit-tested |
+| `mdv/src/main.rs` | mdv command line, terminal width, input/output |
 
 ## Acknowledgements
 
+- **[pulldown-cmark](https://github.com/pulldown-cmark/pulldown-cmark)** (MIT) parses Markdown for mdv.
 - **[alacritty](https://github.com/alacritty/alacritty)** – rterm2 uses `alacritty_terminal` (Apache-2.0) for escape sequences, grid, scrollback, selection, vi mode and search.
 - **[iTerm2](https://github.com/gnachman/iTerm2)** – the model for interaction, keyboard shortcuts, the `.itermcolors` format and foreground program detection. No code was copied.
 - The built-in color schemes (Solarized, Dracula, Gruvbox, Nord, One Dark, Tokyo Night, Catppuccin) are the work of their respective authors.
