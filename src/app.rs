@@ -464,6 +464,7 @@ impl App {
                 specs.join(", ")
             );
         }
+        let crt_on = config.crt.enabled;
         Self {
             keymap,
             proxy,
@@ -480,7 +481,7 @@ impl App {
             gpu: None,
             gpu_failed: false,
             poll: PollSchedule::default(),
-            crt_on: config.crt.enabled,
+            crt_on,
         }
     }
 

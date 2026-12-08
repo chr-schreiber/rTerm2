@@ -521,6 +521,7 @@ impl GpuRenderer {
 
         let instance_capacity = 4096 * INSTANCE_BYTES;
         let instances = Self::instance_buffer(device, instance_capacity);
+        let crt = CrtPass::new(device, format);
 
         Ok(Self {
             srgb: format.is_srgb(),
@@ -540,7 +541,7 @@ impl GpuRenderer {
             instance_capacity,
             data: Vec::new(),
             clear: Rgb::hex(0),
-            crt: CrtPass::new(device, format),
+            crt,
         })
     }
 
