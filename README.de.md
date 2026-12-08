@@ -15,6 +15,7 @@ Terminal-Emulator für Linux (X11 und Wayland) und macOS in Rust, inspiriert von
 - **Suche im Verlauf** und **Copy-Mode** (vim-artig) – Text markieren und kopieren ohne Maus
 - **CRT-Filter** (Ctrl+Shift+R): gewölbtes Glas, Scanlines, Leuchten – wie ein alter Röhrenmonitor
 - **Klickbare Links** wie in iTerm2: URLs, Dateipfade und OSC-8-Hyperlinks – Ctrl+Klick oder im Copy-Mode
+- **Zwischenablage per OSC 52:** Kopieren in tmux, vim oder über SSH landet in der lokalen Zwischenablage (Linux und macOS)
 - **Eigene Tastenkürzel** in der `config.toml`
 - **Tab-Titel** zeigen das laufende Programm der aktiven Pane (`zsh`, `nvim`, `htop` …)
 - Maus optional: markieren, PRIMARY-Auswahl, Mausmodus für mc/htop/vim, Trennlinien ziehen
@@ -197,6 +198,20 @@ glow = 0.3          # Nachleuchten, 0 … 1
 
 Der Filter braucht den GPU-Renderer; mit `renderer = "cpu"` hat er keine Wirkung.
 
+## Zwischenablage aus Programmen (OSC 52)
+
+Programme im Terminal können mit der Escape-Sequenz OSC 52 in die Zwischenablage schreiben – auch über SSH und in tmux. Was du z. B. in neovim auf einem entfernten Server kopierst, landet in deiner lokalen Zwischenablage. Das funktioniert unter Linux (X11 und Wayland) und macOS.
+
+```toml
+osc52 = "copy"   # "copy" (Standard), "paste", "copy-paste" oder "off"
+```
+
+- **copy:** Programme dürfen in die Zwischenablage schreiben, sie aber nicht lesen.
+- **paste / copy-paste:** Programme dürfen die Zwischenablage auch lesen. Nur einschalten, wenn du allem vertraust, was im Terminal läuft – auch entfernten Rechnern.
+- `c` meint die Zwischenablage; `p`/`s` die PRIMARY-Auswahl unter Linux, auf dem Mac ebenfalls die Zwischenablage.
+- **tmux:** `set -g set-clipboard on` in der `~/.tmux.conf`. **neovim** ab 0.10 nutzt OSC 52 über SSH von selbst, sonst `vim.g.clipboard = 'osc52'`.
+- Test: `printf '\e]52;c;%s\a' "$(printf hallo | base64)"`, dann einfügen.
+
 ## Tab- und Fenstertitel
 
 Jeder Tab zeigt das Programm, das in seiner aktiven Pane gerade im Vordergrund läuft – `zsh`, `nvim`, `htop` … (wie iTerm2). rterm2 fragt – wie iTerm2 – das PTY nach seiner Vordergrund-Prozessgruppe (`tcgetpgrp`, Name unter Linux aus `/proc`, unter macOS über `proc_name`), und zwar nur nach einem Anlass: bei neuer Ausgabe, nach Enter/Ctrl+C/Ctrl+Z (mit kurzem Nachfassen), bei Tab-/Pane-Wechsel. Höchstens alle 0,5 s, wenn ein rterm2-Fenster den Fokus hat, sonst alle 5 s. Ein untätiges Terminal wacht gar nicht auf. Der Fenstertitel zeigt einen Titel, den das Programm selbst setzt (OSC 0/2, z. B. `user@host: ~/code` vieler Shell-Prompts), sonst ebenfalls den Programmnamen.
@@ -240,7 +255,7 @@ rterm2 bevorzugt die stromsparende (integrierte) GPU.
 | `app.rs` | Fenster, Event-Verteilung, Redraw |
 | `tabbar.rs` | Tab-Leiste zeichnen, Klick-Erkennung |
 | `procname.rs` | Vordergrund-Programm einer Pane und sein Arbeitsverzeichnis (`tcgetpgrp` + `/proc` bzw. `proc_name`/`proc_pidinfo`) – unit-getestet |
-| `clipboard.rs` | Zwischenablage; PRIMARY-Auswahl nur unter Linux |
+| `clipboard.rs` | Zwischenablage; PRIMARY-Auswahl nur unter Linux; Einstellung für OSC 52 |
 | `poll.rs` | Wann abgefragt wird: Anlässe, Rate-Limit, Nachfassen – unit-getestet |
 | `tab.rs` | Panes eines Tabs, Fokus, Zoom |
 | `layout.rs` | Split-Baum, Layout in Rechtecke, Nachbarsuche – unit-getestet |

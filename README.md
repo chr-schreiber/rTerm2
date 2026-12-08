@@ -15,6 +15,7 @@ iTerm2-inspired terminal emulator for Linux (X11 and Wayland) and macOS, written
 - **Scrollback search** and a vim-style **copy mode** – select and copy text without a mouse
 - **CRT filter** (Ctrl+Shift+R): curved glass, scanlines, glow – like an old tube monitor
 - **Clickable links** like in iTerm2: URLs, file paths and OSC 8 hyperlinks – Ctrl+click or from copy mode
+- **OSC 52 clipboard:** copying in tmux, vim or over SSH lands in the local clipboard (Linux and macOS)
 - **Custom keybindings** in `config.toml`
 - **Tab titles** show the program running in the active pane (`zsh`, `nvim`, `htop` …)
 - Mouse is optional: selection, PRIMARY selection, mouse reporting for mc/htop/vim, draggable dividers
@@ -197,6 +198,20 @@ glow = 0.3          # 0 … 1
 
 The filter needs the GPU renderer; with `renderer = "cpu"` it has no effect.
 
+## Clipboard from programs (OSC 52)
+
+Programs inside the terminal can write to the clipboard with the escape sequence OSC 52 – also over SSH and inside tmux. Yanking in neovim on a remote server, for example, ends up in your local clipboard. Works on Linux (X11 and Wayland) and macOS.
+
+```toml
+osc52 = "copy"   # "copy" (default), "paste", "copy-paste" or "off"
+```
+
+- **copy:** programs may write to the clipboard, but not read it.
+- **paste / copy-paste:** programs may also read the clipboard. Only enable this if you trust everything you run in the terminal – including remote hosts.
+- `c` targets the clipboard; `p`/`s` target the PRIMARY selection on Linux and the clipboard on macOS.
+- **tmux:** `set -g set-clipboard on` in `~/.tmux.conf`. **neovim** ≥ 0.10 uses OSC 52 automatically over SSH; otherwise `vim.g.clipboard = 'osc52'`.
+- Test: `printf '\e]52;c;%s\a' "$(printf hello | base64)"`, then paste.
+
 ## Tab and window titles
 
 Each tab shows the program currently running in the foreground of its active pane – `zsh`, `nvim`, `htop` … (like iTerm2). Like iTerm2, rterm2 asks the PTY for its foreground process group (`tcgetpgrp`, name from `/proc` on Linux, `proc_name` on macOS) – only when something happens: new output, after Enter/Ctrl+C/Ctrl+Z (with short follow-up checks), and on tab or pane switches. At most every 0.5 s while an rterm2 window has focus, otherwise every 5 s. An idle terminal never wakes up. The window title shows a title set by the program itself (OSC 0/2, e.g. `user@host: ~/code` from many shell prompts), otherwise the program name as well.
@@ -240,7 +255,7 @@ rterm2 prefers the low-power (integrated) GPU.
 | `app.rs` | windows, event dispatch, redraw |
 | `tabbar.rs` | draw the tab bar, hit testing |
 | `procname.rs` | foreground program of a pane and its working directory (`tcgetpgrp` + `/proc` or `proc_name`/`proc_pidinfo`) – unit-tested |
-| `clipboard.rs` | clipboard; PRIMARY selection on Linux only |
+| `clipboard.rs` | clipboard; PRIMARY selection on Linux only; OSC 52 setting |
 | `poll.rs` | when to check: triggers, rate limit, follow-ups – unit-tested |
 | `tab.rs` | panes of a tab, focus, zoom |
 | `layout.rs` | split tree, layout into rectangles, neighbor lookup – unit-tested |

@@ -8,7 +8,7 @@ use alacritty_terminal::grid::{Dimensions, Scroll};
 use alacritty_terminal::index::Point;
 use alacritty_terminal::selection::{Selection, SelectionType};
 use alacritty_terminal::term::search::Match;
-use alacritty_terminal::term::TermMode;
+use alacritty_terminal::term::{ClipboardType, TermMode};
 use arboard::Clipboard;
 use winit::application::ApplicationHandler;
 use winit::event::{ElementState, Ime, KeyEvent, MouseButton, MouseScrollDelta, WindowEvent};
@@ -16,7 +16,7 @@ use winit::event_loop::{ActiveEventLoop, EventLoopProxy};
 use winit::keyboard::{Key, ModifiersState, NamedKey};
 use winit::window::{CursorIcon, Window, WindowId};
 
-use crate::clipboard::{clip_get, clip_set};
+use crate::clipboard::{clip_get, clip_set, is_primary, ClipboardReply};
 use crate::config::{Config, APP_NAME};
 use crate::copymode::{CopyState, Outcome};
 use crate::crt;
@@ -45,6 +45,10 @@ pub enum UserEvent {
     Title(PaneId, String),
     Bell(PaneId),
     Exit(PaneId),
+    /// OSC 52: Programm schreibt in die Zwischenablage
+    ClipboardStore(PaneId, ClipboardType, String),
+    /// OSC 52: Programm will die Zwischenablage lesen
+    ClipboardLoad(PaneId, ClipboardType, ClipboardReply),
 }
 
 /// Deckkraft, mit der inaktive Panes Richtung Hintergrund abgedunkelt werden (0 = aus).
@@ -631,7 +635,13 @@ impl App {
         self.next_pane_id += 1;
         // Direkt nach dem Start läuft die Shell evtl. noch nicht (/proc meldet dann noch rterm2)
         self.poll.follow_up(Instant::now());
-        Pane::spawn(id, self.proxy.clone(), size, self.config.shell.as_deref())
+        Pane::spawn(
+            id,
+            self.proxy.clone(),
+            size,
+            self.config.shell.as_deref(),
+            self.config.osc52,
+        )
     }
 
     fn create_window(&mut self, event_loop: &ActiveEventLoop) -> anyhow::Result<()> {
@@ -1585,7 +1595,9 @@ impl ApplicationHandler<UserEvent> for App {
             UserEvent::Wakeup(id)
             | UserEvent::PtyWrite(id, _)
             | UserEvent::Title(id, _)
-            | UserEvent::Bell(id) => *id,
+            | UserEvent::Bell(id)
+            | UserEvent::ClipboardStore(id, ..)
+            | UserEvent::ClipboardLoad(id, ..) => *id,
             UserEvent::Exit(_) => unreachable!(),
         };
         let Some((wid, ti)) = self.locate(id) else {
@@ -1618,6 +1630,19 @@ impl ApplicationHandler<UserEvent> for App {
             UserEvent::Bell(_) => st
                 .window
                 .request_user_attention(Some(winit::window::UserAttentionType::Informational)),
+            UserEvent::ClipboardStore(_, ty, text) => {
+                log::info!(
+                    "OSC 52: {} Zeichen in die Zwischenablage",
+                    text.chars().count()
+                );
+                clip_set(&mut self.clipboard, is_primary(ty), text);
+            }
+            UserEvent::ClipboardLoad(_, ty, reply) => {
+                let text = clip_get(&mut self.clipboard, is_primary(ty)).unwrap_or_default();
+                if let Some(p) = st.tabs[ti].panes.get(&id) {
+                    p.write((reply.0)(&text).into_bytes());
+                }
+            }
             UserEvent::Exit(_) => {}
         }
     }

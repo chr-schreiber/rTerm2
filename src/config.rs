@@ -3,6 +3,7 @@ use std::path::PathBuf;
 
 use serde::Deserialize;
 
+use crate::clipboard::Osc52;
 use crate::crt::CrtConfig;
 
 /// Konfiguration aus `~/.config/rterm2/config.toml`. Alle Felder sind optional.
@@ -34,6 +35,8 @@ pub struct Config {
     pub keybindings: HashMap<String, OneOrMany>,
     /// CRT-Filter (Röhrenmonitor-Optik)
     pub crt: CrtConfig,
+    /// OSC 52: Zwischenablage für Programme im Terminal – "off", "copy", "paste", "copy-paste"
+    pub osc52: Osc52,
 }
 
 /// `"ctrl+d"` oder `["ctrl+d", "super+d"]`
@@ -79,6 +82,7 @@ impl Default for Config {
             renderer: "auto".into(),
             keybindings: HashMap::new(),
             crt: CrtConfig::default(),
+            osc52: Osc52::default(),
         }
     }
 }

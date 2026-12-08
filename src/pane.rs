@@ -13,6 +13,7 @@ use alacritty_terminal::tty;
 use winit::event_loop::EventLoopProxy;
 
 use crate::app::UserEvent;
+use crate::clipboard::{ClipboardReply, Osc52};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct PaneId(pub u64);
@@ -33,6 +34,10 @@ impl EventListener for EventProxy {
             TermEvent::ResetTitle => UserEvent::Title(self.pane, crate::config::APP_NAME.into()),
             TermEvent::Exit | TermEvent::ChildExit(_) => UserEvent::Exit(self.pane),
             TermEvent::Bell => UserEvent::Bell(self.pane),
+            TermEvent::ClipboardStore(ty, text) => UserEvent::ClipboardStore(self.pane, ty, text),
+            TermEvent::ClipboardLoad(ty, reply) => {
+                UserEvent::ClipboardLoad(self.pane, ty, ClipboardReply(reply))
+            }
             _ => return,
         };
         let _ = self.proxy.send_event(ev);
@@ -80,13 +85,16 @@ impl Pane {
         proxy: EventLoopProxy<UserEvent>,
         size: WindowSize,
         shell: Option<&str>,
+        osc52: Osc52,
     ) -> anyhow::Result<Self> {
         let listener = EventProxy { proxy, pane: id };
         let grid = GridSize {
             cols: size.num_cols as usize,
             lines: size.num_lines as usize,
         };
-        let term = Term::new(term::Config::default(), &grid, listener.clone());
+        let mut config = term::Config::default();
+        config.osc52 = osc52.to_term();
+        let term = Term::new(config, &grid, listener.clone());
         let term = Arc::new(FairMutex::new(term));
 
         let mut options = tty::Options::default();

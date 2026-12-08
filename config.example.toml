@@ -28,6 +28,13 @@ padding = 6
 #           "cpu"  = immer CPU
 renderer = "auto"
 
+# OSC 52: Programme im Terminal (tmux, vim, neovim, auch über SSH) und die Zwischenablage.
+#   "copy"       = dürfen hineinschreiben (Standard)
+#   "paste"      = dürfen sie lesen
+#   "copy-paste" = beides – Achtung: dann kann jedes Programm im Terminal sie auslesen
+#   "off"        = nichts
+osc52 = "copy"
+
 
 # ─── Schrift ────────────────────────────────────────────────────────────────
 
