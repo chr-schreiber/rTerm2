@@ -10,9 +10,10 @@ iTerm2-inspired terminal emulator for Linux (X11 and Wayland) and macOS, written
 
 - **Windows, tabs and split panes** via keyboard shortcuts, modeled after iTerm2
 - **Keyboard pane navigation** (Ctrl+Shift+H/J/K/L), pane zoom, resizable dividers
-- **Color schemes:** 10 built-in, any `.itermcolors` file, picker with live preview (Ctrl+Shift+P)
+- **Color schemes:** 12 built-in, any `.itermcolors` file, picker with live preview (Ctrl+Shift+P)
 - **GPU rendering** with wgpu (Vulkan/OpenGL on Linux, Metal on macOS), CPU renderer as fallback
 - **Scrollback search** and a vim-style **copy mode** – select and copy text without a mouse
+- **CRT filter** (Ctrl+Shift+R): curved glass, scanlines, glow – like an old tube monitor
 - **Clickable links** like in iTerm2: URLs, file paths and OSC 8 hyperlinks – Ctrl+click or from copy mode
 - **Custom keybindings** in `config.toml`
 - **Tab titles** show the program running in the active pane (`zsh`, `nvim`, `htop` …)
@@ -114,6 +115,7 @@ size = 14.0
 | Scroll back | Shift+PageUp/PageDown, mouse wheel | |
 | Copy / paste | Ctrl+Shift+C / Ctrl+Shift+V | ⌘C / ⌘V |
 | Choose color scheme | Ctrl+Shift+P | |
+| CRT filter on / off | Ctrl+Shift+R | |
 | Search scrollback | Ctrl+Shift+F | ⌘F |
 | Copy mode | Ctrl+Shift+Space | ⇧⌘C |
 | Font larger / smaller / reset | Ctrl++ (or Ctrl+=) / Ctrl+- / Ctrl+0 | ⌘+ / ⌘- / ⌘0 |
@@ -155,7 +157,7 @@ close_pane  = "none"                          # disable the action
 
 Modifiers: `ctrl`, `shift`, `alt`, `altgr`, `super`. Keys: letters/digits/characters, `plus`, `minus`, `equal`, `enter`, `tab`, `space`, `escape`, `backspace`, `delete`, `insert`, `home`, `end`, `pageup`, `pagedown`, `left`, `right`, `up`, `down`, `f1`–`f12`. If a shortcut is already bound to another action, the config entry wins. Errors (unknown action or key) are reported at startup.
 
-Actions: `new_window`, `new_tab`, `next_tab`, `prev_tab`, `select_tab_1` … `select_tab_9`, `split_right`, `split_down`, `close_pane`, `toggle_zoom`, `focus_left/right/up/down`, `resize_left/right/up/down`, `scroll_page_up`, `scroll_page_down`, `copy`, `paste`, `font_bigger`, `font_smaller`, `font_reset`, `theme_picker`, `search`, `copy_mode`.
+Actions: `new_window`, `new_tab`, `next_tab`, `prev_tab`, `select_tab_1` … `select_tab_9`, `split_right`, `split_down`, `close_pane`, `toggle_zoom`, `focus_left/right/up/down`, `resize_left/right/up/down`, `scroll_page_up`, `scroll_page_down`, `copy`, `paste`, `font_bigger`, `font_smaller`, `font_reset`, `theme_picker`, `toggle_crt`, `search`, `copy_mode`.
 
 To see how rterm2 interprets a key: `RUST_LOG=rterm2=debug rterm2`.
 
@@ -179,6 +181,20 @@ cp /tmp/itcs/schemes/*.itermcolors ~/.config/rterm2/themes/
 ```
 
 Supported entries: Ansi 0–15, Foreground, Background, Cursor, Cursor Text, Selection, Selected Text.
+
+## CRT filter
+
+**Ctrl+Shift+R** turns the window into an old tube monitor: curved glass, scanlines, a soft glow around bright text, color fringes towards the edges and darker corners. Mouse clicks still hit the cell you see under the pointer. It goes well with the built-in schemes *Green Phosphor* and *Amber Phosphor*.
+
+```toml
+[crt]
+enabled = false     # on at startup
+curvature = 0.06    # 0 = flat, 0.15 = strong
+scanlines = 0.35    # 0 … 1
+glow = 0.3          # 0 … 1
+```
+
+The filter needs the GPU renderer; with `renderer = "cpu"` it has no effect.
 
 ## Tab and window titles
 
@@ -226,6 +242,7 @@ rterm2 prefers the low-power (integrated) GPU.
 | `layout.rs` | split tree, layout into rectangles, neighbor lookup – unit-tested |
 | `pane.rs` | PTY + `Term` + event proxy (one pane = one terminal) |
 | `gpu.rs` + `shader.wgsl` | GPU renderer: glyph atlas, instances, one draw call |
+| `crt.rs` + `crt.wgsl` | CRT filter: post-processing pass, curvature for the mouse – unit-tested |
 | `quad.rs` | clipping, atlas packer, sRGB – unit-tested |
 | `renderer.rs` | `Canvas` interface, CPU framebuffer, terminal drawing |
 | `font.rs` | font loading, cell size, glyph cache |

@@ -10,9 +10,10 @@ Terminal-Emulator für Linux (X11 und Wayland) und macOS in Rust, inspiriert von
 
 - **Fenster, Tabs und Split Panes** per Tastenkürzel, angelehnt an iTerm2
 - **Pane-Wechsel per Tastatur** (Ctrl+Shift+H/J/K/L), Pane maximieren, Trennlinien verschieben
-- **Farbschemas:** 10 eingebaute, beliebige `.itermcolors`-Dateien, Auswahl mit Live-Vorschau (Ctrl+Shift+P)
+- **Farbschemas:** 12 eingebaute, beliebige `.itermcolors`-Dateien, Auswahl mit Live-Vorschau (Ctrl+Shift+P)
 - **GPU-Rendering** mit wgpu (Linux: Vulkan/OpenGL, macOS: Metal), CPU als Rückfall
 - **Suche im Verlauf** und **Copy-Mode** (vim-artig) – Text markieren und kopieren ohne Maus
+- **CRT-Filter** (Ctrl+Shift+R): gewölbtes Glas, Scanlines, Leuchten – wie ein alter Röhrenmonitor
 - **Klickbare Links** wie in iTerm2: URLs, Dateipfade und OSC-8-Hyperlinks – Ctrl+Klick oder im Copy-Mode
 - **Eigene Tastenkürzel** in der `config.toml`
 - **Tab-Titel** zeigen das laufende Programm der aktiven Pane (`zsh`, `nvim`, `htop` …)
@@ -114,6 +115,7 @@ size = 14.0
 | Zurückscrollen | Shift+PageUp/PageDown, Mausrad | |
 | Kopieren / Einfügen | Ctrl+Shift+C / Ctrl+Shift+V | ⌘C / ⌘V |
 | Farbschema wählen | Ctrl+Shift+P | |
+| CRT-Filter an / aus | Ctrl+Shift+R | |
 | Im Verlauf suchen | Ctrl+Shift+F | ⌘F |
 | Copy-Mode | Ctrl+Shift+Space | ⇧⌘C |
 | Schrift größer / kleiner / zurücksetzen | Ctrl++ (bzw. Ctrl+=) / Ctrl+- / Ctrl+0 | ⌘+ / ⌘- / ⌘0 |
@@ -155,7 +157,7 @@ close_pane  = "none"                          # Aktion abschalten
 
 Modifikatoren: `ctrl`, `shift`, `alt`, `altgr`, `super`. Tasten: Buchstaben/Ziffern/Zeichen, `plus`, `minus`, `equal`, `enter`, `tab`, `space`, `escape`, `backspace`, `delete`, `insert`, `home`, `end`, `pageup`, `pagedown`, `left`, `right`, `up`, `down`, `f1`–`f12`. Ist ein Kürzel schon einer anderen Aktion zugeordnet, gewinnt der Config-Eintrag. Fehler (unbekannte Aktion/Taste) werden beim Start gemeldet.
 
-Aktionen: `new_window`, `new_tab`, `next_tab`, `prev_tab`, `select_tab_1` … `select_tab_9`, `split_right`, `split_down`, `close_pane`, `toggle_zoom`, `focus_left/right/up/down`, `resize_left/right/up/down`, `scroll_page_up`, `scroll_page_down`, `copy`, `paste`, `font_bigger`, `font_smaller`, `font_reset`, `theme_picker`, `search`, `copy_mode`.
+Aktionen: `new_window`, `new_tab`, `next_tab`, `prev_tab`, `select_tab_1` … `select_tab_9`, `split_right`, `split_down`, `close_pane`, `toggle_zoom`, `focus_left/right/up/down`, `resize_left/right/up/down`, `scroll_page_up`, `scroll_page_down`, `copy`, `paste`, `font_bigger`, `font_smaller`, `font_reset`, `theme_picker`, `toggle_crt`, `search`, `copy_mode`.
 
 Welche Taste rterm2 wie sieht: `RUST_LOG=rterm2=debug rterm2`.
 
@@ -179,6 +181,20 @@ cp /tmp/itcs/schemes/*.itermcolors ~/.config/rterm2/themes/
 ```
 
 Unterstützte Einträge: Ansi 0–15, Foreground, Background, Cursor, Cursor Text, Selection, Selected Text.
+
+## CRT-Filter
+
+**Ctrl+Shift+R** macht aus dem Fenster einen alten Röhrenmonitor: gewölbtes Glas, Scanlines, ein weicher Schein um helle Schrift, Farbsäume zum Rand hin und dunklere Ecken. Mausklicks treffen weiterhin die Zelle, die man unter dem Zeiger sieht. Dazu passen die eingebauten Schemas *Green Phosphor* und *Amber Phosphor*.
+
+```toml
+[crt]
+enabled = false     # beim Start eingeschaltet
+curvature = 0.06    # Wölbung: 0 = flach, 0.15 = stark
+scanlines = 0.35    # 0 … 1
+glow = 0.3          # Nachleuchten, 0 … 1
+```
+
+Der Filter braucht den GPU-Renderer; mit `renderer = "cpu"` hat er keine Wirkung.
 
 ## Tab- und Fenstertitel
 
@@ -226,6 +242,7 @@ rterm2 bevorzugt die stromsparende (integrierte) GPU.
 | `layout.rs` | Split-Baum, Layout in Rechtecke, Nachbarsuche – unit-getestet |
 | `pane.rs` | PTY + `Term` + Event-Proxy (eine Pane = ein Terminal) |
 | `gpu.rs` + `shader.wgsl` | GPU-Renderer: Glyph-Atlas, Instanzen, ein Draw-Call |
+| `crt.rs` + `crt.wgsl` | CRT-Filter: Nachbearbeitung, Wölbung für die Maus – Unit-Tests |
 | `quad.rs` | Beschneiden, Atlas-Packer, sRGB – unit-getestet |
 | `renderer.rs` | `Canvas`-Schnittstelle, CPU-Framebuffer, Terminal zeichnen |
 | `font.rs` | Schrift laden, Zellgröße, Glyph-Cache |

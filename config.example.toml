@@ -40,6 +40,19 @@ renderer = "auto"
 size = 14.0
 
 
+# ─── CRT-Filter ─────────────────────────────────────────────────────────────
+#
+# Sieht aus wie ein alter Röhrenmonitor: gewölbtes Glas, Scanlines, Leuchten.
+# Umschalten zur Laufzeit: Ctrl+Shift+R. Braucht den GPU-Renderer.
+# Passt gut zu den Schemas "Green Phosphor" und "Amber Phosphor" (Ctrl+Shift+P).
+
+[crt]
+enabled = false     # beim Start eingeschaltet
+curvature = 0.06    # Wölbung: 0 = flach, 0.15 = stark
+scanlines = 0.35    # 0 … 1
+glow = 0.3          # Nachleuchten, 0 … 1
+
+
 # ─── Tastenkürzel ───────────────────────────────────────────────────────────
 #
 # Ein Eintrag ERSETZT alle Standard-Kürzel seiner Aktion – soll ein altes Kürzel
@@ -99,3 +112,4 @@ font_bigger = ["ctrl+plus", "ctrl+equal", "ctrl+shift+plus", "ctrl+shift+equal"]
 font_smaller = "ctrl+minus"
 font_reset = "ctrl+0"
 theme_picker = "ctrl+shift+p"
+toggle_crt = "ctrl+shift+r"

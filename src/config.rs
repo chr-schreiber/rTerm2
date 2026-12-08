@@ -3,6 +3,8 @@ use std::path::PathBuf;
 
 use serde::Deserialize;
 
+use crate::crt::CrtConfig;
+
 /// Konfiguration aus `~/.config/rterm2/config.toml`. Alle Felder sind optional.
 ///
 /// ```toml
@@ -30,6 +32,8 @@ pub struct Config {
     pub renderer: String,
     /// Aktion → ein Kürzel oder eine Liste von Kürzeln
     pub keybindings: HashMap<String, OneOrMany>,
+    /// CRT-Filter (Röhrenmonitor-Optik)
+    pub crt: CrtConfig,
 }
 
 /// `"ctrl+d"` oder `["ctrl+d", "super+d"]`
@@ -74,6 +78,7 @@ impl Default for Config {
             padding: 6,
             renderer: "auto".into(),
             keybindings: HashMap::new(),
+            crt: CrtConfig::default(),
         }
     }
 }

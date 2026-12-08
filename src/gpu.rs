@@ -11,6 +11,7 @@ use std::sync::Arc;
 use anyhow::{anyhow, Context};
 use winit::window::Window;
 
+use crate::crt::CrtParams;
 use crate::font::FontAtlas;
 use crate::quad::{clip_quad, intersect, srgb_to_linear, Quad, ShelfPacker};
 use crate::renderer::{Canvas, Rect};
@@ -182,6 +183,190 @@ pub struct GpuRenderer {
     atlas: GlyphAtlas,
     data: Vec<f32>,
     clear: Rgb,
+    crt: CrtPass,
+}
+
+/// Nachbearbeitung für den CRT-Filter: Das Bild wird erst in eine Textur gezeichnet,
+/// dann mit `crt.wgsl` auf den Bildschirm gebracht.
+struct CrtPass {
+    pipeline: wgpu::RenderPipeline,
+    layout: wgpu::BindGroupLayout,
+    sampler: wgpu::Sampler,
+    uniforms: wgpu::Buffer,
+    format: wgpu::TextureFormat,
+    /// Zwischenbild in Fenstergröße; erst angelegt, wenn der Filter an ist
+    target: Option<CrtTarget>,
+}
+
+struct CrtTarget {
+    width: u32,
+    height: u32,
+    // Bleibt am Leben, solange View und Bind-Group es brauchen
+    _texture: wgpu::Texture,
+    view: wgpu::TextureView,
+    bind_group: wgpu::BindGroup,
+}
+
+impl CrtPass {
+    fn new(device: &wgpu::Device, format: wgpu::TextureFormat) -> Self {
+        let layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("crt"),
+            entries: &[
+                wgpu::BindGroupLayoutEntry {
+                    binding: 0,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Buffer {
+                        ty: wgpu::BufferBindingType::Uniform,
+                        has_dynamic_offset: false,
+                        min_binding_size: None,
+                    },
+                    count: None,
+                },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 1,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Texture {
+                        sample_type: wgpu::TextureSampleType::Float { filterable: true },
+                        view_dimension: wgpu::TextureViewDimension::D2,
+                        multisampled: false,
+                    },
+                    count: None,
+                },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 2,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
+                    count: None,
+                },
+            ],
+        });
+        let sampler = device.create_sampler(&wgpu::SamplerDescriptor {
+            label: Some("crt"),
+            mag_filter: wgpu::FilterMode::Linear,
+            min_filter: wgpu::FilterMode::Linear,
+            ..Default::default()
+        });
+        let uniforms = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("crt"),
+            size: 32,
+            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("crt"),
+            source: wgpu::ShaderSource::Wgsl(include_str!("crt.wgsl").into()),
+        });
+        let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+            label: Some("crt"),
+            bind_group_layouts: &[&layout],
+            push_constant_ranges: &[],
+        });
+        let pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            label: Some("crt"),
+            layout: Some(&pipeline_layout),
+            vertex: wgpu::VertexState {
+                module: &shader,
+                entry_point: Some("vs_main"),
+                compilation_options: Default::default(),
+                buffers: &[],
+            },
+            primitive: wgpu::PrimitiveState::default(),
+            depth_stencil: None,
+            multisample: wgpu::MultisampleState::default(),
+            fragment: Some(wgpu::FragmentState {
+                module: &shader,
+                entry_point: Some("fs_main"),
+                compilation_options: Default::default(),
+                targets: &[Some(wgpu::ColorTargetState {
+                    format,
+                    blend: None,
+                    write_mask: wgpu::ColorWrites::ALL,
+                })],
+            }),
+            multiview: None,
+            cache: None,
+        });
+        Self {
+            pipeline,
+            layout,
+            sampler,
+            uniforms,
+            format,
+            target: None,
+        }
+    }
+
+    /// Zwischenbild in passender Größe bereitstellen und die Shader-Werte setzen.
+    fn prepare(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        width: u32,
+        height: u32,
+        p: CrtParams,
+    ) {
+        let fits = self
+            .target
+            .as_ref()
+            .is_some_and(|t| t.width == width && t.height == height);
+        if !fits {
+            let texture = device.create_texture(&wgpu::TextureDescriptor {
+                label: Some("crt-frame"),
+                size: wgpu::Extent3d {
+                    width,
+                    height,
+                    depth_or_array_layers: 1,
+                },
+                mip_level_count: 1,
+                sample_count: 1,
+                dimension: wgpu::TextureDimension::D2,
+                format: self.format,
+                usage: wgpu::TextureUsages::RENDER_ATTACHMENT
+                    | wgpu::TextureUsages::TEXTURE_BINDING,
+                view_formats: &[],
+            });
+            let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
+            let bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
+                label: Some("crt"),
+                layout: &self.layout,
+                entries: &[
+                    wgpu::BindGroupEntry {
+                        binding: 0,
+                        resource: self.uniforms.as_entire_binding(),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 1,
+                        resource: wgpu::BindingResource::TextureView(&view),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 2,
+                        resource: wgpu::BindingResource::Sampler(&self.sampler),
+                    },
+                ],
+            });
+            self.target = Some(CrtTarget {
+                width,
+                height,
+                _texture: texture,
+                view,
+                bind_group,
+            });
+        }
+        queue.write_buffer(
+            &self.uniforms,
+            0,
+            as_bytes(&[
+                width as f32,
+                height as f32,
+                p.curvature,
+                p.scanlines,
+                p.glow,
+                p.period,
+                0.0,
+                0.0,
+            ]),
+        );
+    }
 }
 
 impl GpuRenderer {
@@ -336,6 +521,7 @@ impl GpuRenderer {
 
         let instance_capacity = 4096 * INSTANCE_BYTES;
         let instances = Self::instance_buffer(device, instance_capacity);
+        let crt = CrtPass::new(device, format);
 
         Ok(Self {
             srgb: format.is_srgb(),
@@ -355,6 +541,7 @@ impl GpuRenderer {
             instance_capacity,
             data: Vec::new(),
             clear: Rgb::hex(0),
+            crt,
         })
     }
 
@@ -368,7 +555,14 @@ impl GpuRenderer {
     }
 
     /// Ein Bild zeichnen: `paint` füllt die Instanzliste über das `Canvas`-Interface.
-    pub fn render(&mut self, width: u32, height: u32, paint: impl FnOnce(&mut dyn Canvas)) {
+    /// Mit `crt` läuft das Bild noch durch den CRT-Filter.
+    pub fn render(
+        &mut self,
+        width: u32,
+        height: u32,
+        crt: Option<CrtParams>,
+        paint: impl FnOnce(&mut dyn Canvas),
+    ) {
         if width == 0 || height == 0 {
             return;
         }
@@ -422,6 +616,15 @@ impl GpuRenderer {
         let view = frame
             .texture
             .create_view(&wgpu::TextureViewDescriptor::default());
+        match crt {
+            Some(p) => self.crt.prepare(device, queue, width, height, p),
+            // Zwischenbild freigeben, wenn der Filter aus ist
+            None => self.crt.target = None,
+        }
+        let target = match &self.crt.target {
+            Some(t) => &t.view,
+            None => &view,
+        };
         let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
             label: Some("rterm2"),
         });
@@ -430,7 +633,7 @@ impl GpuRenderer {
             let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
                 label: Some("rterm2"),
                 color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                    view: &view,
+                    view: target,
                     resolve_target: None,
                     ops: wgpu::Operations {
                         load: wgpu::LoadOp::Clear(wgpu::Color {
@@ -453,6 +656,25 @@ impl GpuRenderer {
                 pass.set_vertex_buffer(0, self.instances.slice(..bytes.len() as u64));
                 pass.draw(0..4, 0..count);
             }
+        }
+        if let Some(t) = &self.crt.target {
+            let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                label: Some("crt"),
+                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                    view: &view,
+                    resolve_target: None,
+                    ops: wgpu::Operations {
+                        load: wgpu::LoadOp::Clear(wgpu::Color::BLACK),
+                        store: wgpu::StoreOp::Store,
+                    },
+                })],
+                depth_stencil_attachment: None,
+                timestamp_writes: None,
+                occlusion_query_set: None,
+            });
+            pass.set_pipeline(&self.crt.pipeline);
+            pass.set_bind_group(0, &t.bind_group, &[]);
+            pass.draw(0..3, 0..1);
         }
         queue.submit(Some(encoder.finish()));
         frame.present();

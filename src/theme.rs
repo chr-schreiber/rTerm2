@@ -198,6 +198,35 @@ pub fn builtin_themes() -> Vec<(&'static str, Theme)> {
                 ],
             ),
         ),
+        // Einfarbige Röhrenmonitore – passend zum CRT-Filter (Ctrl+Shift+R)
+        (
+            "Green Phosphor",
+            palette(
+                0x33ff66,
+                0x041208,
+                0x66ff99,
+                0x041208,
+                0x1f5c33,
+                [
+                    0x0d2a17, 0x1f9944, 0x29cc5c, 0x33e066, 0x1f8a3d, 0x26b34f, 0x2ed65e, 0x33ff66,
+                    0x1a5c2e, 0x4dff7a, 0x66ff8c, 0x80ffa0, 0x40cc66, 0x5ce680, 0x73f294, 0xb3ffc6,
+                ],
+            ),
+        ),
+        (
+            "Amber Phosphor",
+            palette(
+                0xffb000,
+                0x140c00,
+                0xffc94d,
+                0x140c00,
+                0x664600,
+                [
+                    0x2e1e00, 0xb37a00, 0xd99400, 0xf0a500, 0x996800, 0xc78800, 0xe69e00, 0xffb000,
+                    0x664600, 0xffc033, 0xffc94d, 0xffd266, 0xcc8f1a, 0xe6a833, 0xf2bb4d, 0xffe0a0,
+                ],
+            ),
+        ),
     ]
 }
 

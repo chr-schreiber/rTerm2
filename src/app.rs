@@ -19,6 +19,7 @@ use winit::window::{CursorIcon, Window, WindowId};
 use crate::clipboard::{clip_get, clip_set};
 use crate::config::{Config, APP_NAME};
 use crate::copymode::{CopyState, Outcome};
+use crate::crt;
 use crate::font::FontAtlas;
 use crate::gpu::{GpuContext, GpuRenderer};
 use crate::input;
@@ -438,6 +439,8 @@ pub struct App {
     gpu_failed: bool,
     /// Wann die Vordergrund-Programme (Tab-Beschriftung) abgefragt werden – nur nach Anlässen
     poll: PollSchedule,
+    /// CRT-Filter an (Ctrl+Shift+R); wirkt nur mit GPU
+    crt_on: bool,
 }
 
 impl App {
@@ -461,6 +464,7 @@ impl App {
                 specs.join(", ")
             );
         }
+        let crt_on = config.crt.enabled;
         Self {
             keymap,
             proxy,
@@ -477,6 +481,7 @@ impl App {
             gpu: None,
             gpu_failed: false,
             poll: PollSchedule::default(),
+            crt_on,
         }
     }
 
@@ -778,6 +783,16 @@ impl App {
                 st.copy = Some(state);
                 st.window.request_redraw();
             }
+            Action::ToggleCrt => {
+                self.crt_on = !self.crt_on;
+                log::info!("CRT-Filter {}", if self.crt_on { "an" } else { "aus" });
+                if self.crt_on && !matches!(st.backend, Backend::Gpu(_)) {
+                    log::warn!("Der CRT-Filter braucht den GPU-Renderer (renderer = \"gpu\")");
+                }
+                for w in self.windows.values() {
+                    w.window.request_redraw();
+                }
+            }
             Action::ThemePicker => {
                 let names = self.themes.names();
                 self.picker = Some((wid, ThemePicker::new(&names, self.theme_idx)));
@@ -1044,6 +1059,19 @@ impl App {
         let Some(st) = self.windows.get_mut(&wid) else {
             return;
         };
+        // Gewölbtes CRT-Glas: Der Zeiger zeigt auf die Zelle, die man dort sieht
+        let (x, y) = if self.crt_on && matches!(st.backend, Backend::Gpu(_)) {
+            let size = st.window.inner_size();
+            crt::source_pos(
+                x,
+                y,
+                size.width as f64,
+                size.height as f64,
+                self.config.crt.params(1.0).curvature,
+            )
+        } else {
+            (x, y)
+        };
         st.cursor_pos = (x, y);
         let mods = st.modifiers;
 
@@ -1231,6 +1259,9 @@ impl App {
         if size.width == 0 || size.height == 0 {
             return;
         }
+        let crt = self
+            .crt_on
+            .then(|| self.config.crt.params(st.window.scale_factor()));
         let full = st.full_area();
         let area = st.content_area();
         let bar = st.tabbar_rect();
@@ -1288,7 +1319,7 @@ impl App {
         let font = &mut st.font;
 
         match &mut st.backend {
-            Backend::Gpu(gpu) => gpu.render(size.width, size.height, |canvas| {
+            Backend::Gpu(gpu) => gpu.render(size.width, size.height, crt, |canvas| {
                 paint(canvas, font, &scene)
             }),
             Backend::Cpu { surface, .. } => {
