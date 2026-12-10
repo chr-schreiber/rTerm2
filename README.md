@@ -94,11 +94,16 @@ theme = "Dracula"   # name (built-in or from ~/.config/rterm2/themes/) or path t
 shell = "/usr/bin/zsh -l"
 padding = 6
 renderer = "auto"   # "auto" (GPU, else CPU), "gpu" or "cpu"
+decorations = "full" # "minimal": slim title bar and frame in theme colors; "none": neither
 
 [font]
 path = "/usr/share/fonts/TTF/JetBrainsMono-Regular.ttf"
 size = 14.0
 ```
+
+**Minimal title bar:** `decorations = "minimal"` replaces the window manager's title bar and frame with rterm2's own: a 1 px frame and a slim title bar in the colors of the current theme. With two or more tabs, the tab bar is the title bar. Drag it to move the window, double-click to maximize, right-click for the window menu (where the platform supports it); drag the edges to resize. Minimize, maximize and close buttons sit on the right.
+
+**Without a title bar:** `decorations = "none"` removes the title bar and window frame (X11, Wayland and macOS; takes effect for new windows after a restart). Move and resize the window through the window manager – in GNOME: Super + drag moves, Super + middle-drag or Alt+F8 resizes, Super+↑ maximizes, Super+←/→ tiles.
 
 ## Keyboard shortcuts
 

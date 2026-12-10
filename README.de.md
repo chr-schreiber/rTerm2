@@ -94,11 +94,16 @@ theme = "Dracula"   # Name (eingebaut oder aus ~/.config/rterm2/themes/) oder Pf
 shell = "/usr/bin/zsh -l"
 padding = 6
 renderer = "auto"   # "auto" (GPU, sonst CPU), "gpu" oder "cpu"
+decorations = "full" # "minimal": schmale Titelleiste und Rahmen in Schemafarben; "none": ohne beides
 
 [font]
 path = "/usr/share/fonts/TTF/JetBrainsMono-Regular.ttf"
 size = 14.0
 ```
+
+**Schlanke Titelleiste:** `decorations = "minimal"` ersetzt Titelleiste und Rahmen des Fenstermanagers durch eigene: 1-px-Rahmen und eine schmale Titelleiste in den Farben des Schemas. Ab zwei Tabs ist die Tab-Leiste zugleich die Titelleiste. Ziehen verschiebt das Fenster, Doppelklick maximiert, Rechtsklick öffnet das Fenstermenü (wo die Plattform das kann), an den Kanten ändert man die Größe. Rechts: Minimieren, Maximieren, Schließen.
+
+**Ohne Titelleiste:** `decorations = "none"` entfernt Titelleiste und Fensterrahmen (X11, Wayland und macOS; gilt nach einem Neustart). Verschieben und Größe ändern dann über den Fenstermanager – in GNOME: Super + Ziehen verschiebt, Super + Mittelklick-Ziehen oder Alt+F8 ändert die Größe, Super+↑ maximiert, Super+←/→ legt das Fenster an den Rand.
 
 ## Tastenkürzel
 

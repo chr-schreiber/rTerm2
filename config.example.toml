@@ -28,6 +28,14 @@ padding = 6
 #           "cpu"  = immer CPU
 renderer = "auto"
 
+# Fensterrahmen und Titelleiste: "full" (Standard), "minimal" oder "none" (ohne Titelleiste).
+# "minimal": schmaler Rahmen und schmale Titelleiste in den Farben des Schemas, mit Tabs
+# zugleich die Tab-Leiste. Ziehen verschiebt, Doppelklick maximiert, Rechtsklick öffnet das
+# Fenstermenü, Größe ändern an den Kanten; rechts Minimieren, Maximieren, Schließen.
+# Ohne Titelleiste ("none") verschiebt man das Fenster über den Fenstermanager,
+# in GNOME z. B. mit Super + Ziehen, Größe ändern mit Alt+F8, maximieren mit Super+↑.
+decorations = "full"
+
 # OSC 52: Programme im Terminal (tmux, vim, neovim, auch über SSH) und die Zwischenablage.
 #   "copy"       = dürfen hineinschreiben (Standard)
 #   "paste"      = dürfen sie lesen

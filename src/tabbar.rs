@@ -1,10 +1,15 @@
 use crate::font::FontAtlas;
 use crate::renderer::{self, Canvas, Rect};
-use crate::theme::Theme;
+use crate::theme::{Rgb, Theme};
 
 /// Höhe der Tab-Leiste in Pixeln.
 pub fn height(font: &FontAtlas) -> usize {
     font.cell_h + 12
+}
+
+/// Hintergrund der Leiste (auch der eigenen Titelleiste, siehe `decor`).
+pub fn background(theme: &Theme) -> Rgb {
+    theme.background.blend(theme.foreground, 28)
 }
 
 /// Tabs teilen sich die Breite gleichmäßig (wie in iTerm2).
@@ -36,7 +41,7 @@ pub fn draw(
     font: &mut FontAtlas,
     theme: &Theme,
 ) {
-    let bar_bg = theme.background.blend(theme.foreground, 28);
+    let bar_bg = background(theme);
     let separator = theme.background.blend(theme.foreground, 70);
     let inactive_fg = theme.background.blend(theme.foreground, 140);
     frame.fill(bar, bar.x, bar.y, bar.w, bar.h, bar_bg);
@@ -65,7 +70,7 @@ pub fn draw(
     }
 }
 
-fn truncate(s: &str, max: usize) -> String {
+pub fn truncate(s: &str, max: usize) -> String {
     if s.chars().count() <= max {
         return s.to_string();
     }
