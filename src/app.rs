@@ -14,12 +14,13 @@ use winit::application::ApplicationHandler;
 use winit::event::{ElementState, Ime, KeyEvent, MouseButton, MouseScrollDelta, WindowEvent};
 use winit::event_loop::{ActiveEventLoop, EventLoopProxy};
 use winit::keyboard::{Key, ModifiersState, NamedKey};
-use winit::window::{CursorIcon, Window, WindowId};
+use winit::window::{CursorIcon, ResizeDirection, Window, WindowId};
 
 use crate::clipboard::{clip_get, clip_set, is_primary, ClipboardReply};
 use crate::config::{Config, Decorations, APP_NAME};
 use crate::copymode::{CopyState, Outcome};
 use crate::crt;
+use crate::decor;
 use crate::font::FontAtlas;
 use crate::gpu::{GpuContext, GpuRenderer};
 use crate::input;
@@ -82,6 +83,10 @@ struct Scene<'a> {
     copy: Option<CopyView<'a>>,
     /// Link unter der Maus
     hover: Option<(PaneId, &'a Match)>,
+    /// Eigene Titelleiste (`decorations = "minimal"`)
+    titlebar: Option<decor::TitleBar<'a>>,
+    /// Breite des eigenen Fensterrahmens (0 = keiner)
+    border: usize,
 }
 
 /// Was der Copy-Mode zum Zeichnen braucht.
@@ -163,6 +168,9 @@ fn draw_copy_bar(
 /// Zeichnet ein Bild auf eine beliebige Zeichenfläche (CPU oder GPU).
 fn paint(canvas: &mut dyn Canvas, font: &mut FontAtlas, s: &Scene) {
     canvas.clear(s.theme.background);
+    if let Some(t) = &s.titlebar {
+        decor::draw_titlebar(canvas, font, s.theme, t);
+    }
     if let Some(bar) = s.bar {
         tabbar::draw(canvas, bar, s.titles, s.active, font, s.theme);
     }
@@ -211,6 +219,8 @@ fn paint(canvas: &mut dyn Canvas, font: &mut FontAtlas, s: &Scene) {
             draw_copy_bar(canvas, *rect, s.padding, font, s.theme, c);
         }
     }
+
+    decor::draw_frame(canvas, s.full, s.border, s.theme);
 
     if let Some((picker, lib)) = s.picker {
         overlay::draw_theme_picker(canvas, s.full, font, s.theme, lib, picker);
@@ -271,11 +281,17 @@ struct WindowState {
     /// Fenster hat den Tastaturfokus (steuert das Abfrage-Intervall)
     focused: bool,
     cursor_pos: (f64, f64),
+    /// Mausposition ohne CRT-Entzerrung (für die Greifkanten am Fensterrand)
+    raw_pos: (f64, f64),
     /// Aktuelle Schriftgröße (pt), per Ctrl +/- änderbar
     font_size: f32,
     mouse: MouseState,
     /// Copy-Mode in einer Pane dieses Fensters
     copy: Option<CopyState>,
+    /// `decorations = "minimal"`: eigener Rahmen und eigene Titelleiste
+    minimal: bool,
+    /// Maximiert (dann ohne Rahmen und Greifkanten)
+    maximized: bool,
 }
 
 /// Was die Maus gerade tut.
@@ -294,6 +310,13 @@ struct MouseState {
     icon: CursorIcon,
     /// Zelle unter der Maus und der Link dort (wird unterstrichen)
     hover: Option<(PaneId, Point, Option<Link>)>,
+    /// Titelleisten-Knopf unter der Maus bzw. gedrückt (`minimal`)
+    button_hover: Option<decor::Button>,
+    button_pressed: Option<decor::Button>,
+    /// Linke Taste in der Titelleiste gedrückt: Fenster wird verschoben, sobald die Maus
+    /// sich bewegt (so bleiben Tab-Klick und Doppelklick möglich)
+    bar_press: Option<(f64, f64)>,
+    last_bar_click: Option<(Instant, (f64, f64))>,
 }
 
 impl WindowState {
@@ -307,10 +330,44 @@ impl WindowState {
         }
     }
 
-    /// Tab-Leiste nur ab zwei Tabs (iTerm2-Standard).
+    /// Breite des eigenen Rahmens (nur `minimal` und nicht maximiert).
+    fn border(&self) -> usize {
+        if self.minimal && !self.maximized {
+            (self.window.scale_factor().round() as usize).max(1)
+        } else {
+            0
+        }
+    }
+
+    /// Fläche innerhalb des Rahmens.
+    fn inner_area(&self) -> Rect {
+        self.full_area().inset(self.border())
+    }
+
+    /// Eigene Titelleiste (`minimal`): immer sichtbar, ab zwei Tabs zugleich die Tab-Leiste.
+    fn titlebar_rect(&self) -> Option<Rect> {
+        if !self.minimal {
+            return None;
+        }
+        let a = self.inner_area();
+        let h = if self.tabs.len() > 1 {
+            tabbar::height(&self.font)
+        } else {
+            decor::title_height(&self.font)
+        };
+        Some(Rect { h: h.min(a.h), ..a })
+    }
+
+    /// Tab-Leiste nur ab zwei Tabs (iTerm2-Standard). Mit eigener Titelleiste links neben den Knöpfen.
     fn tabbar_rect(&self) -> Option<Rect> {
         if self.tabs.len() < 2 {
             return None;
+        }
+        if let Some(bar) = self.titlebar_rect() {
+            return Some(Rect {
+                w: bar.w - decor::buttons_width(bar),
+                ..bar
+            });
         }
         let a = self.full_area();
         Some(Rect {
@@ -321,18 +378,26 @@ impl WindowState {
         })
     }
 
-    /// Bereich unter der Tab-Leiste, in dem die Panes liegen.
+    /// Bereich unter Titel- bzw. Tab-Leiste, in dem die Panes liegen.
     fn content_area(&self) -> Rect {
-        let a = self.full_area();
-        match self.tabbar_rect() {
+        let a = self.inner_area();
+        match self.titlebar_rect().or_else(|| self.tabbar_rect()) {
             Some(bar) => Rect {
-                x: 0,
-                y: bar.h,
-                w: a.w,
-                h: a.h - bar.h,
+                y: bar.y + bar.h,
+                h: (a.y + a.h).saturating_sub(bar.y + bar.h),
+                ..a
             },
             None => a,
         }
+    }
+
+    /// Fensterkante unter der Maus, an der man die Größe ändern kann (`minimal`, nicht maximiert).
+    fn resize_dir(&self) -> Option<ResizeDirection> {
+        if !self.minimal || self.maximized {
+            return None;
+        }
+        let zone = (4.0 * self.window.scale_factor()).round() as usize;
+        decor::resize_dir(self.full_area(), zone, self.raw_pos.0, self.raw_pos.1)
     }
 
     fn tab(&self) -> &Tab {
@@ -696,8 +761,9 @@ impl App {
     fn create_window(&mut self, event_loop: &ActiveEventLoop) -> anyhow::Result<()> {
         let attrs = with_app_id(Window::default_attributes().with_title(APP_NAME))
             .with_inner_size(winit::dpi::LogicalSize::new(900.0, 560.0))
-            // `decorations = "none"`: ohne Titelleiste (Verschieben z. B. mit Super+Ziehen)
-            .with_decorations(self.config.decorations != Decorations::None);
+            // "none": ohne Titelleiste (Verschieben z. B. mit Super+Ziehen);
+            // "minimal": ohne die des Fenstermanagers, rterm2 zeichnet eine eigene (`decor.rs`)
+            .with_decorations(self.config.decorations == Decorations::Full);
         let window = Arc::new(event_loop.create_window(attrs)?);
         // macOS: Tottasten (Option+N → ~, ^, ´, `) setzt AppKit über die Texteingabe zusammen –
         // das fertige Zeichen kommt als `Ime::Commit`. Unter Linux bleibt IME aus.
@@ -730,9 +796,12 @@ impl App {
             altgr: false,
             focused: false,
             cursor_pos: (0.0, 0.0),
+            raw_pos: (0.0, 0.0),
             font_size: self.config.font.size,
             mouse: MouseState::default(),
             copy: None,
+            minimal: self.config.decorations == Decorations::Minimal,
+            maximized: false,
         };
         self.windows.insert(st.window.id(), st);
         Ok(())
@@ -949,6 +1018,18 @@ impl App {
         let mods = st.modifiers;
 
         if !pressed {
+            if button == MouseButton::Left {
+                st.mouse.bar_press = None;
+                if let Some(b) = st.mouse.button_pressed.take() {
+                    let released_on = st
+                        .titlebar_rect()
+                        .and_then(|bar| decor::button_at(bar, x, y));
+                    if released_on == Some(b) {
+                        self.window_button(event_loop, wid, b);
+                    }
+                    return;
+                }
+            }
             if button == MouseButton::Left && st.mouse.divider.take().is_some() {
                 return;
             }
@@ -981,6 +1062,54 @@ impl App {
                 }
             }
             return;
+        }
+
+        // Eigener Rahmen (`minimal`): Kanten ändern die Größe, die Titelleiste verschiebt
+        if button == MouseButton::Left {
+            if let Some(dir) = st.resize_dir() {
+                if let Err(e) = st.window.drag_resize_window(dir) {
+                    log::debug!("Fenstergröße ändern: {e}");
+                }
+                return;
+            }
+        }
+        if let Some(bar) = st.titlebar_rect().filter(|b| b.contains(x, y)) {
+            if let Some(b) = decor::button_at(bar, x, y) {
+                if button == MouseButton::Left {
+                    st.mouse.button_pressed = Some(b);
+                }
+                return;
+            }
+            match button {
+                MouseButton::Left => {
+                    let now = Instant::now();
+                    let double = st.mouse.last_bar_click.is_some_and(|(t, (cx, cy))| {
+                        now.duration_since(t) < Duration::from_millis(400)
+                            && (x - cx).abs() + (y - cy).abs() <= 4.0
+                    });
+                    if double {
+                        st.mouse.last_bar_click = None;
+                        st.window.set_maximized(!st.window.is_maximized());
+                        return;
+                    }
+                    st.mouse.last_bar_click = Some((now, (x, y)));
+                    st.mouse.bar_press = Some(st.raw_pos);
+                    if let Some(i) = st
+                        .tabbar_rect()
+                        .and_then(|tb| tabbar::hit(tb, st.tabs.len(), x, y))
+                    {
+                        st.select_tab(i);
+                    }
+                    return;
+                }
+                MouseButton::Right => {
+                    let (rx, ry) = st.raw_pos;
+                    st.window.show_window_menu(winit::dpi::PhysicalPosition::new(rx, ry));
+                    return;
+                }
+                // Mittelklick auf einen Tab: weiter unten (schließen)
+                _ => {}
+            }
         }
 
         // Tab-Leiste: Links = auswählen, Mitte = schließen
@@ -1103,7 +1232,7 @@ impl App {
         }
     }
 
-    fn mouse_moved(&mut self, wid: WindowId, x: f64, y: f64) {
+    fn mouse_moved(&mut self, wid: WindowId, raw_x: f64, raw_y: f64) {
         let padding = self.config.padding;
         let Some(st) = self.windows.get_mut(&wid) else {
             return;
@@ -1112,17 +1241,33 @@ impl App {
         let (x, y) = if self.crt_on && matches!(st.backend, Backend::Gpu(_)) {
             let size = st.window.inner_size();
             crt::source_pos(
-                x,
-                y,
+                raw_x,
+                raw_y,
                 size.width as f64,
                 size.height as f64,
                 self.config.crt.params(1.0).curvature,
             )
         } else {
-            (x, y)
+            (raw_x, raw_y)
         };
         st.cursor_pos = (x, y);
+        st.raw_pos = (raw_x, raw_y);
         let mods = st.modifiers;
+
+        // Titelleiste gedrückt und Maus bewegt: Fenster verschieben (übernimmt der Fenstermanager)
+        if let Some((px, py)) = st.mouse.bar_press {
+            if (raw_x - px).abs() + (raw_y - py).abs() > 4.0 {
+                st.mouse.bar_press = None;
+                st.mouse.last_bar_click = None;
+                if let Err(e) = st.window.drag_window() {
+                    log::debug!("Fenster verschieben: {e}");
+                }
+            }
+            return;
+        }
+        if st.mouse.button_pressed.is_some() {
+            return;
+        }
 
         if let Some(d) = st.mouse.divider.clone() {
             let ratio = d.ratio_at(x, y);
@@ -1180,18 +1325,25 @@ impl App {
 
         let on_link = st.update_hover(area, padding as usize, x, y);
 
+        let button = st.titlebar_rect().and_then(|bar| decor::button_at(bar, x, y));
+        if button != st.mouse.button_hover {
+            st.mouse.button_hover = button;
+            st.window.request_redraw();
+        }
+
         // Mauszeiger passend zur Position
-        let icon = match st
+        let divider = st
             .tab()
             .dividers(area)
-            .iter()
-            .find(|d| d.rect.grow(3).contains(x, y))
-        {
-            Some(d) if d.dir == SplitDir::Right => CursorIcon::ColResize,
-            Some(_) => CursorIcon::RowResize,
-            None if on_link => CursorIcon::Pointer,
-            None if area.contains(x, y) => CursorIcon::Text,
-            None => CursorIcon::Default,
+            .into_iter()
+            .find(|d| d.rect.grow(3).contains(x, y));
+        let icon = match (st.resize_dir(), divider) {
+            (Some(dir), _) => decor::resize_cursor(dir),
+            (None, Some(d)) if d.dir == SplitDir::Right => CursorIcon::ColResize,
+            (None, Some(_)) => CursorIcon::RowResize,
+            (None, None) if on_link => CursorIcon::Pointer,
+            (None, None) if area.contains(x, y) => CursorIcon::Text,
+            (None, None) => CursorIcon::Default,
         };
         if icon != st.mouse.icon {
             st.window.set_cursor(icon);
@@ -1285,6 +1437,18 @@ impl App {
         st.update_title();
     }
 
+    /// Knopf in der eigenen Titelleiste wurde geklickt.
+    fn window_button(&mut self, event_loop: &ActiveEventLoop, wid: WindowId, b: decor::Button) {
+        let Some(st) = self.windows.get_mut(&wid) else {
+            return;
+        };
+        match b {
+            decor::Button::Minimize => st.window.set_minimized(true),
+            decor::Button::Maximize => st.window.set_maximized(!st.window.is_maximized()),
+            decor::Button::Close => self.close_window(event_loop, wid),
+        }
+    }
+
     fn close_window(&mut self, event_loop: &ActiveEventLoop, wid: WindowId) {
         if let Some((pwid, picker)) = &self.picker {
             if *pwid == wid {
@@ -1350,6 +1514,15 @@ impl App {
             Some((id, _, Some(link))) => Some((*id, &link.range)),
             _ => None,
         };
+        let border = st.border();
+        let title = st.tab().focused_pane().window_title().to_string();
+        let titlebar = st.titlebar_rect().map(|rect| decor::TitleBar {
+            rect,
+            title: (st.tabs.len() == 1).then_some(title.as_str()),
+            hover: st.mouse.button_hover,
+            maximized: st.maximized,
+            focused: st.focused,
+        });
         let scene = Scene {
             full,
             area,
@@ -1364,6 +1537,8 @@ impl App {
             picker,
             copy,
             hover,
+            titlebar,
+            border,
         };
         let font = &mut st.font;
 
@@ -1513,7 +1688,10 @@ impl ApplicationHandler<UserEvent> for App {
         match event {
             WindowEvent::CloseRequested => self.close_window(event_loop, wid),
 
-            WindowEvent::Resized(_) => st.relayout(padding),
+            WindowEvent::Resized(_) => {
+                st.maximized = st.window.is_maximized();
+                st.relayout(padding);
+            }
 
             WindowEvent::ScaleFactorChanged { scale_factor, .. } => {
                 match FontAtlas::load(self.config.font.path.as_deref(), st.font_size, scale_factor)
@@ -1536,6 +1714,9 @@ impl ApplicationHandler<UserEvent> for App {
                     st.altgr = false;
                 }
                 st.focused = focused;
+                if st.minimal {
+                    st.window.request_redraw(); // Titelleiste abgeblendet bzw. hell
+                }
                 // Beim Zurückkommen gleich nachsehen – im Hintergrund galt das lange Intervall.
                 if focused {
                     self.poll.request_at(Instant::now());
@@ -1607,6 +1788,9 @@ impl ApplicationHandler<UserEvent> for App {
 
             WindowEvent::CursorLeft { .. } => {
                 st.clear_hover();
+                if st.mouse.button_hover.take().is_some() {
+                    st.window.request_redraw();
+                }
             }
 
             WindowEvent::CursorMoved { position, .. } => {

@@ -3,6 +3,7 @@ mod clipboard;
 mod config;
 mod copymode;
 mod crt;
+mod decor;
 mod font;
 mod gpu;
 mod input;

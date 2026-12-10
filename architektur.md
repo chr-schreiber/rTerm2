@@ -63,6 +63,7 @@ App { windows, clipboard, keymap, themes, theme_idx, picker, gpu, poll, crt_on }
 
 ## Fenster
 - **Titelleiste** (09.12.2026): `decorations = "full"` (Standard) | `"none"` → `Decorations`-Enum in `config.rs`, in `create_window` `with_decorations(…)`. X11: winit setzt `_MOTIF_WM_HINTS` (Mutter/GNOME beachtet das); Wayland: winit zeichnet keine Client-Rahmen; macOS: randloses Fenster. Kein eigenes Verschieben/Größe ändern (Ziehen über die Tab-Leiste, `drag_window`) und kein Umschalt-Kürzel – bewusst weggelassen, Fenstermanager-Kürzel reichen (GNOME: Super+Ziehen, Alt+F8).
+- **Eigene Titelleiste** (10.12.2026): `decorations = "minimal"` → `with_decorations(false)`, rterm2 zeichnet selbst (`decor.rs`): 1-px-Rahmen (`bg.blend(fg, 70)`, entfällt maximiert), Titelleiste in `tabbar::background` (1 Tab: Titel mittig, `cell_h + 8` hoch; ab 2 Tabs: Tab-Leiste links, `tabbar_rect` = Titelleiste minus Knöpfe). Knöpfe – □ × aus Linien (`Canvas::fill`, schriftunabhängig), Hover hell bzw. Schließen rot (`ansi[1]`), Aktion beim Loslassen. Verschieben: `drag_window` erst nach > 4 px Bewegung (Tab-Klick und Doppelklick bleiben möglich); Doppelklick an derselben Stelle maximiert; Rechtsklick `show_window_menu`. Größe: Greifkanten 4 px × Skalierung (Ecken 3×) → `drag_resize_window`, Kanten nach Rohposition (ohne CRT-Entzerrung). `WindowState { minimal, maximized }`, `maximized` bei `Resized` aus `is_maximized()`.
 
 ## Rendering
 - **Canvas** (`renderer::Canvas`): `clear`, `fill`, `tint`, `glyph`; `Highlights { marks, current, link }` – Link wird unterstrichen.
