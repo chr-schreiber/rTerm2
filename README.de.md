@@ -14,6 +14,7 @@ Terminal-Emulator für Linux (X11 und Wayland) und macOS in Rust, inspiriert von
 - **GPU-Rendering** mit wgpu (Linux: Vulkan/OpenGL, macOS: Metal), CPU als Rückfall
 - **Suche im Verlauf** und **Copy-Mode** (vim-artig) – Text markieren und kopieren ohne Maus
 - **CRT-Filter** (Ctrl+Shift+R): gewölbtes Glas, Scanlines, Leuchten – wie ein alter Röhrenmonitor
+- **Tipp-Effekte** (Ctrl+Shift+X) nach dem Vorbild von [TEXTREME](https://github.com/cis-ash/TEXTREME): Wackeln, Farbblitz, Funken, Laser bei Enter, gelöschte Zeichen fliegen weg
 - **Klickbare Links** wie in iTerm2: URLs, Dateipfade und OSC-8-Hyperlinks – Ctrl+Klick oder im Copy-Mode
 - **Markdown-Viewer `mdv`:** Ctrl+Klick auf eine `.md`-Datei zeigt sie gerendert in einer neuen Pane – oder `mdv README.md` in jedem Terminal
 - **Zwischenablage per OSC 52:** Kopieren in tmux, vim oder über SSH landet in der lokalen Zwischenablage (Linux und macOS)
@@ -124,6 +125,7 @@ size = 14.0
 | Kopieren / Einfügen | Ctrl+Shift+C / Ctrl+Shift+V | ⌘C / ⌘V |
 | Farbschema wählen | Ctrl+Shift+P | |
 | CRT-Filter an / aus | Ctrl+Shift+R | |
+| Tipp-Effekte an / aus | Ctrl+Shift+X | |
 | Im Verlauf suchen | Ctrl+Shift+F | ⌘F |
 | Copy-Mode | Ctrl+Shift+Space | ⇧⌘C |
 | Link öffnen | Ctrl+Klick (macOS: auch ⌘+Klick), im Copy-Mode **o** | ⌘+Klick |
@@ -166,7 +168,7 @@ close_pane  = "none"                          # Aktion abschalten
 
 Modifikatoren: `ctrl`, `shift`, `alt`, `altgr`, `super`. Tasten: Buchstaben/Ziffern/Zeichen, `plus`, `minus`, `equal`, `enter`, `tab`, `space`, `escape`, `backspace`, `delete`, `insert`, `home`, `end`, `pageup`, `pagedown`, `left`, `right`, `up`, `down`, `f1`–`f12`. Ist ein Kürzel schon einer anderen Aktion zugeordnet, gewinnt der Config-Eintrag. Fehler (unbekannte Aktion/Taste) werden beim Start gemeldet.
 
-Aktionen: `new_window`, `new_tab`, `next_tab`, `prev_tab`, `select_tab_1` … `select_tab_9`, `split_right`, `split_down`, `close_pane`, `toggle_zoom`, `focus_left/right/up/down`, `resize_left/right/up/down`, `scroll_page_up`, `scroll_page_down`, `copy`, `paste`, `font_bigger`, `font_smaller`, `font_reset`, `theme_picker`, `toggle_crt`, `search`, `copy_mode`.
+Aktionen: `new_window`, `new_tab`, `next_tab`, `prev_tab`, `select_tab_1` … `select_tab_9`, `split_right`, `split_down`, `close_pane`, `toggle_zoom`, `focus_left/right/up/down`, `resize_left/right/up/down`, `scroll_page_up`, `scroll_page_down`, `copy`, `paste`, `font_bigger`, `font_smaller`, `font_reset`, `theme_picker`, `toggle_crt`, `toggle_effects`, `search`, `copy_mode`.
 
 Welche Taste rterm2 wie sieht: `RUST_LOG=rterm2=debug rterm2`.
 
@@ -204,6 +206,19 @@ glow = 0.3          # Nachleuchten, 0 … 1
 ```
 
 Der Filter braucht den GPU-Renderer; mit `renderer = "cpu"` hat er keine Wirkung.
+
+## Tipp-Effekte
+
+**Ctrl+Shift+X** macht Tippen wuchtig wie im Editor [TEXTREME](https://github.com/cis-ash/TEXTREME): Der Inhalt wackelt, der Hintergrund der Pane blitzt, am Cursor sprühen Funken (Explosion bei `.`, Striche bei `-`, Fontäne bei `!`, Ring bei `?`, Konfetti beim Einfügen), Enter feuert einen orangen Laser über die Zeile und Backspace schleudert das gelöschte Zeichen weg. Rein optisch – an das Programm geht nichts anderes. Funktioniert mit GPU- und CPU-Renderer, auch zusammen mit dem CRT-Filter.
+
+```toml
+[effects]
+enabled = false     # beim Start eingeschaltet
+shake = 1.0         # 0 = aus, 1 = normal, bis 3
+flash = 0.5         # Farbblitz im Hintergrund
+particles = 1.0     # Funken, Explosionen, Laser
+letters = true      # Backspace schleudert das Zeichen weg
+```
 
 ## Zwischenablage aus Programmen (OSC 52)
 
@@ -291,6 +306,7 @@ Dateien in `src/`, sofern nicht anders angegeben.
 | `pane.rs` | PTY + `Term` + Event-Proxy (eine Pane = ein Terminal) |
 | `gpu.rs` + `shader.wgsl` | GPU-Renderer: Glyph-Atlas, Instanzen, ein Draw-Call |
 | `crt.rs` + `crt.wgsl` | CRT-Filter: Nachbearbeitung, Wölbung für die Maus – unit-getestet |
+| `effects.rs` | Tipp-Effekte: Wackeln, Blitz, Partikel, fliegende Zeichen – unit-getestet |
 | `quad.rs` | Beschneiden, Atlas-Packer, sRGB – unit-getestet |
 | `renderer.rs` | `Canvas`-Schnittstelle, CPU-Framebuffer, Terminal zeichnen |
 | `font.rs` | Schrift laden, Zellgröße, Glyph-Cache |

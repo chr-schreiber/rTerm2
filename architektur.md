@@ -70,6 +70,8 @@ App { windows, clipboard, keymap, themes, theme_idx, picker, gpu, poll, crt_on }
 - **GPU** (`gpu.rs`, `shader.wgsl`): Instanzen, Glyph-Atlas, ein Draw-Call.
 - **CRT-Filter** (`crt.rs` + `crt.wgsl`, Mathe unit-getestet): nur GPU. Bild erst in eine Textur (`CrtPass`, Größe = Fenster), dann Vollbild-Dreieck mit Nachbearbeitung: Wölbung pro Achse (`c * (1 + k * c.yx²)` – kein Inhalt geht verloren, außen schwarz), Farbsäume, Leuchten (8 Taps), Scanlines (Periode 2 px × Skalierung), Vignette. Mausposition wird mit derselben Formel umgerechnet (`crt::source_pos`). Umschalten **Ctrl+Shift+R** (`toggle_crt`), Config `[crt] enabled, curvature 0.06, scanlines 0.35, glow 0.3`. Kein Flimmern (würde Dauer-Redraw erzwingen). Schemas „Green Phosphor“ und „Amber Phosphor“ (12 eingebaute Schemas).
 
+- **Tipp-Effekte** (`effects.rs`, 11.12.2026, Vorbild TEXTREME): Wackeln (`Shifted`-Canvas verschiebt Panes, Trennlinien und Partikel; Leisten/Overlays stehen), Farbblitz (Pane-Hintergrund vor `draw_terminal`), Partikel je Zeichen (`.` Explosion, `-` Striche, `!` Fontäne, `?` Ring, sonst Funken, Einfügen Konfetti), Laser bei Enter, Backspace schleudert das Zeichen links vom Cursor weg (ohne Drehung – Canvas kann nicht rotieren). Ausgelöst in `play_effect` **vor** dem Schreiben an die PTY (Cursor noch an alter Stelle). Animation nur solange aktiv: `about_to_wait` → `animate` (tick + redraw, `WaitUntil` 16 ms). Keine Sounds (Nutzerentscheidung). Umschalten **Ctrl+Shift+X** (`toggle_effects`), Config `[effects] enabled, shake, flash, particles, letters`; GPU und CPU.
+
 ## Tastenkürzel (Linux und macOS gleich, alles über `[keybindings]` änderbar)
 | Aktion | rTerm2 | Config-Name |
 |---|---|---|
@@ -83,6 +85,7 @@ App { windows, clipboard, keymap, themes, theme_idx, picker, gpu, poll, crt_on }
 | Schrift | Ctrl++ / Ctrl+− / Ctrl+0 | `font_*` |
 | Farbschema | Ctrl+Shift+P | `theme_picker` |
 | CRT-Filter | Ctrl+Shift+R | `toggle_crt` |
+| Tipp-Effekte | Ctrl+Shift+X | `toggle_effects` |
 | Suche / Copy-Mode | Ctrl+Shift+F / Ctrl+Shift+Space | `search`, `copy_mode` |
 | Link öffnen (`.md` → mdv-Pane) | Ctrl+Klick (Mac auch ⌘+Klick), Copy-Mode `o` | – |
 

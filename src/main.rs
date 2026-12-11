@@ -4,6 +4,7 @@ mod config;
 mod copymode;
 mod crt;
 mod decor;
+mod effects;
 mod font;
 mod gpu;
 mod input;

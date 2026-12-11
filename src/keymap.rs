@@ -29,6 +29,7 @@ pub enum Action {
     Search,
     CopyMode,
     ToggleCrt,
+    ToggleEffects,
 }
 
 const DIRS: [(&str, Direction); 4] = [
@@ -59,6 +60,7 @@ impl Action {
             "font_reset" => Action::FontReset,
             "theme_picker" => Action::ThemePicker,
             "toggle_crt" => Action::ToggleCrt,
+            "toggle_effects" => Action::ToggleEffects,
             "search" => Action::Search,
             "copy_mode" => Action::CopyMode,
             _ => {
@@ -217,6 +219,7 @@ pub fn default_bindings() -> Vec<(&'static str, &'static str)> {
         ("font_reset", "ctrl+0"),
         ("theme_picker", "ctrl+shift+p"),
         ("toggle_crt", "ctrl+shift+r"),
+        ("toggle_effects", "ctrl+shift+x"),
         ("search", "ctrl+shift+f"),
         ("copy_mode", "ctrl+shift+space"),
     ];

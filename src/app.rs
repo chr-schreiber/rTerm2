@@ -21,6 +21,7 @@ use crate::config::{Config, Decorations, APP_NAME};
 use crate::copymode::{CopyState, Outcome};
 use crate::crt;
 use crate::decor;
+use crate::effects::{self, Effects, Shifted, Spot};
 use crate::font::FontAtlas;
 use crate::gpu::{GpuContext, GpuRenderer};
 use crate::input;
@@ -87,6 +88,8 @@ struct Scene<'a> {
     titlebar: Option<decor::TitleBar<'a>>,
     /// Breite des eigenen Fensterrahmens (0 = keiner)
     border: usize,
+    /// Tipp-Effekte (Wackeln, Blitz, Partikel)
+    fx: &'a Effects,
 }
 
 /// Was der Copy-Mode zum Zeichnen braucht.
@@ -175,11 +178,38 @@ fn paint(canvas: &mut dyn Canvas, font: &mut FontAtlas, s: &Scene) {
         tabbar::draw(canvas, bar, s.titles, s.active, font, s.theme);
     }
 
+    // Panes, Trennlinien und Partikel wackeln mit; Leisten und Overlays bleiben stehen
+    let (dx, dy) = s.fx.offset();
+    let shaken = &mut Shifted {
+        inner: &mut *canvas,
+        dx,
+        dy,
+    };
+    paint_panes(shaken, font, s);
+    s.fx.draw(shaken, s.area, font, s.theme.background);
+
+    if let Some(c) = &s.copy {
+        if let Some((_, rect)) = s.panes.iter().find(|(id, _)| *id == c.pane) {
+            draw_copy_bar(canvas, *rect, s.padding, font, s.theme, c);
+        }
+    }
+
+    decor::draw_frame(canvas, s.full, s.border, s.theme);
+
+    if let Some((picker, lib)) = s.picker {
+        overlay::draw_theme_picker(canvas, s.full, font, s.theme, lib, picker);
+    }
+}
+
+fn paint_panes(canvas: &mut dyn Canvas, font: &mut FontAtlas, s: &Scene) {
     let multiple = s.panes.len() > 1;
     for (id, rect) in s.panes {
         let Some(pane) = s.tab.panes.get(id) else {
             continue;
         };
+        if let Some(bg) = s.fx.flash(*id, s.theme.background) {
+            canvas.fill(*rect, rect.x, rect.y, rect.w, rect.h, bg);
+        }
         let focused = *id == s.tab.focused;
         let highlights = match &s.copy {
             Some(c) if c.pane == *id => Highlights {
@@ -212,18 +242,6 @@ fn paint(canvas: &mut dyn Canvas, font: &mut FontAtlas, s: &Scene) {
     let divider_color = s.theme.background.blend(s.theme.foreground, 90);
     for d in s.dividers {
         canvas.fill(s.area, d.x, d.y, d.w, d.h, divider_color);
-    }
-
-    if let Some(c) = &s.copy {
-        if let Some((_, rect)) = s.panes.iter().find(|(id, _)| *id == c.pane) {
-            draw_copy_bar(canvas, *rect, s.padding, font, s.theme, c);
-        }
-    }
-
-    decor::draw_frame(canvas, s.full, s.border, s.theme);
-
-    if let Some((picker, lib)) = s.picker {
-        overlay::draw_theme_picker(canvas, s.full, font, s.theme, lib, picker);
     }
 }
 
@@ -292,6 +310,8 @@ struct WindowState {
     minimal: bool,
     /// Maximiert (dann ohne Rahmen und Greifkanten)
     maximized: bool,
+    /// Laufende Tipp-Effekte
+    fx: Effects,
 }
 
 /// Was die Maus gerade tut.
@@ -511,6 +531,8 @@ pub struct App {
     poll: PollSchedule,
     /// CRT-Filter an (Ctrl+Shift+R); wirkt nur mit GPU
     crt_on: bool,
+    /// Tipp-Effekte an (Ctrl+Shift+X)
+    fx_on: bool,
 }
 
 impl App {
@@ -535,6 +557,7 @@ impl App {
             );
         }
         let crt_on = config.crt.enabled;
+        let fx_on = config.effects.enabled;
         Self {
             keymap,
             proxy,
@@ -552,7 +575,61 @@ impl App {
             gpu_failed: false,
             poll: PollSchedule::default(),
             crt_on,
+            fx_on,
         }
+    }
+
+    /// Tipp-Effekt an der Cursorposition der fokussierten Pane starten.
+    /// Vor dem Schreiben an die Pane aufrufen – danach kann der Cursor schon weiter sein.
+    fn play_effect(&mut self, wid: WindowId, input: effects::Input) {
+        if !self.fx_on {
+            return;
+        }
+        let Some(st) = self.windows.get_mut(&wid) else {
+            return;
+        };
+        let pane = st.tab().focused;
+        let (panes, _) = st.tab().layout(st.content_area());
+        let Some(&(_, rect)) = panes.iter().find(|(id, _)| *id == pane) else {
+            return;
+        };
+        let area = rect.inset(self.config.padding as usize);
+        let cell = (st.font.cell_w, st.font.cell_h);
+        let (cursor, input) = {
+            let term = st.tab().focused_pane().term.lock();
+            let cursor = term.grid().cursor.point;
+            let input = match input {
+                effects::Input::Delete(_) if cursor.column.0 > 0 => {
+                    let c = term.grid()[Point::new(cursor.line, cursor.column - 1)].c;
+                    effects::Input::Delete(Some(c).filter(|c| !c.is_whitespace() && *c != '\0'))
+                }
+                other => other,
+            };
+            (cursor, input)
+        };
+        let spot = Spot {
+            pane,
+            area,
+            at: (
+                area.x + cursor.column.0 * cell.0,
+                area.y + cursor.line.0.max(0) as usize * cell.1,
+            ),
+            cell,
+            fg: self.theme.foreground,
+        };
+        st.fx.trigger(&self.config.effects, input, &spot);
+        st.window.request_redraw();
+    }
+
+    /// Laufende Effekte weiterrechnen. `true`: es läuft noch etwas (nächstes Bild planen).
+    fn animate(&mut self, now: Instant) -> bool {
+        let mut running = false;
+        for st in self.windows.values_mut().filter(|w| w.fx.active()) {
+            st.fx.tick(now);
+            st.window.request_redraw();
+            running |= st.fx.active();
+        }
+        running
     }
 
     /// GPU-Backend für ein neues Fenster; `Err` → Aufrufer entscheidet über den CPU-Rückfall.
@@ -802,6 +879,7 @@ impl App {
             copy: None,
             minimal: self.config.decorations == Decorations::Minimal,
             maximized: false,
+            fx: Effects::default(),
         };
         self.windows.insert(st.window.id(), st);
         Ok(())
@@ -907,6 +985,14 @@ impl App {
                     w.window.request_redraw();
                 }
             }
+            Action::ToggleEffects => {
+                self.fx_on = !self.fx_on;
+                log::info!("Tipp-Effekte {}", if self.fx_on { "an" } else { "aus" });
+                for w in self.windows.values_mut() {
+                    w.fx.clear();
+                    w.window.request_redraw();
+                }
+            }
             Action::ThemePicker => {
                 let names = self.themes.names();
                 self.picker = Some((wid, ThemePicker::new(&names, self.theme_idx)));
@@ -920,7 +1006,10 @@ impl App {
             }
             Action::Paste => {
                 if let Some(text) = clip_get(&mut self.clipboard, false) {
-                    paste_into(st.tab().focused_pane(), &text);
+                    self.play_effect(wid, effects::Input::Paste);
+                    if let Some(st) = self.windows.get(&wid) {
+                        paste_into(st.tab().focused_pane(), &text);
+                    }
                 }
             }
             Action::FontBigger | Action::FontSmaller | Action::FontReset => {
@@ -1104,7 +1193,8 @@ impl App {
                 }
                 MouseButton::Right => {
                     let (rx, ry) = st.raw_pos;
-                    st.window.show_window_menu(winit::dpi::PhysicalPosition::new(rx, ry));
+                    st.window
+                        .show_window_menu(winit::dpi::PhysicalPosition::new(rx, ry));
                     return;
                 }
                 // Mittelklick auf einen Tab: weiter unten (schließen)
@@ -1325,7 +1415,9 @@ impl App {
 
         let on_link = st.update_hover(area, padding as usize, x, y);
 
-        let button = st.titlebar_rect().and_then(|bar| decor::button_at(bar, x, y));
+        let button = st
+            .titlebar_rect()
+            .and_then(|bar| decor::button_at(bar, x, y));
         if button != st.mouse.button_hover {
             st.mouse.button_hover = button;
             st.window.request_redraw();
@@ -1539,6 +1631,7 @@ impl App {
             hover,
             titlebar,
             border,
+            fx: &st.fx,
         };
         let font = &mut st.font;
 
@@ -1599,6 +1692,22 @@ fn paste_into(pane: &Pane, text: &str) {
         *term.mode()
     };
     pane.write(mouse::paste_bytes(text, mode));
+}
+
+/// Welcher Tipp-Effekt zu einer Taste passt (`None`: Pfeile, Kürzel u. Ä. – kein Effekt).
+fn typed_input(event: &KeyEvent) -> Option<effects::Input> {
+    match &event.logical_key {
+        Key::Named(NamedKey::Enter) => Some(effects::Input::Enter),
+        Key::Named(NamedKey::Backspace) => Some(effects::Input::Delete(None)),
+        Key::Named(NamedKey::Space | NamedKey::Tab) => Some(effects::Input::Space),
+        _ => event
+            .text
+            .as_ref()?
+            .chars()
+            .next()
+            .filter(|c| !c.is_control())
+            .map(effects::Input::Char),
+    }
 }
 
 /// AltGr gedrückt/losgelassen? Beim Loslassen liefern manche Layouts (z. B. „Deutsch (Macintosh)“)
@@ -1664,7 +1773,12 @@ impl ApplicationHandler<UserEvent> for App {
             self.poll_processes();
         }
         use winit::event_loop::ControlFlow;
-        event_loop.set_control_flow(match self.poll.next() {
+        let mut next = self.poll.next();
+        if self.animate(now) {
+            let frame = now + effects::FRAME;
+            next = Some(next.map_or(frame, |at| at.min(frame)));
+        }
+        event_loop.set_control_flow(match next {
             Some(at) => ControlFlow::WaitUntil(at),
             None => ControlFlow::Wait,
         });
@@ -1728,9 +1842,17 @@ impl ApplicationHandler<UserEvent> for App {
                 if text.is_empty() || st.copy.is_some() || self.picker.is_some() {
                     return;
                 }
-                let pane = st.tab().focused_pane();
-                pane.term.lock().scroll_display(Scroll::Bottom);
-                pane.write(text.into_bytes());
+                st.tab()
+                    .focused_pane()
+                    .term
+                    .lock()
+                    .scroll_display(Scroll::Bottom);
+                if let Some(c) = text.chars().next() {
+                    self.play_effect(wid, effects::Input::Char(c));
+                }
+                if let Some(st) = self.windows.get(&wid) {
+                    st.tab().focused_pane().write(text.into_bytes());
+                }
             }
 
             WindowEvent::KeyboardInput { event, .. } if event.state == ElementState::Pressed => {
@@ -1773,16 +1895,22 @@ impl ApplicationHandler<UserEvent> for App {
                 }
                 let pane = st.tab().focused_pane();
                 let mode = *pane.term.lock().mode();
-                if let Some(bytes) = input::key_to_bytes(&event, st.modifiers, mode) {
-                    pane.term.lock().scroll_display(Scroll::Bottom);
-                    // Enter, Ctrl+C, Ctrl+Z, Ctrl+D wechseln meist das Vordergrund-Programm
-                    if bytes
-                        .iter()
-                        .any(|b| matches!(b, b'\r' | 0x03 | 0x1a | 0x04))
-                    {
-                        self.poll.follow_up(Instant::now());
-                    }
-                    pane.write(bytes);
+                let Some(bytes) = input::key_to_bytes(&event, st.modifiers, mode) else {
+                    return;
+                };
+                pane.term.lock().scroll_display(Scroll::Bottom);
+                // Enter, Ctrl+C, Ctrl+Z, Ctrl+D wechseln meist das Vordergrund-Programm
+                if bytes
+                    .iter()
+                    .any(|b| matches!(b, b'\r' | 0x03 | 0x1a | 0x04))
+                {
+                    self.poll.follow_up(Instant::now());
+                }
+                if let Some(typed) = typed_input(&event) {
+                    self.play_effect(wid, typed);
+                }
+                if let Some(st) = self.windows.get(&wid) {
+                    st.tab().focused_pane().write(bytes);
                 }
             }
 

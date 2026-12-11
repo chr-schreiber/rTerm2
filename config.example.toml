@@ -68,6 +68,20 @@ scanlines = 0.35    # 0 … 1
 glow = 0.3          # Nachleuchten, 0 … 1
 
 
+# ─── Tipp-Effekte ───────────────────────────────────────────────────────────
+#
+# Wie im Editor TEXTREME: Inhalt wackelt, Hintergrund blitzt, Funken am Cursor,
+# Laser bei Enter, gelöschte Zeichen fliegen weg. Umschalten: Ctrl+Shift+X.
+# Stärken: 0 = aus, 1 = normal, bis 3. Alles beliebig kombinierbar.
+
+[effects]
+enabled = false     # beim Start eingeschaltet
+shake = 1.0         # Wackeln
+flash = 0.5         # Farbblitz im Hintergrund der Pane
+particles = 1.0     # Funken, Explosionen, Laser (Menge)
+letters = true      # Backspace schleudert das Zeichen weg
+
+
 # ─── Links ──────────────────────────────────────────────────────────────────
 #
 # Ctrl+Klick (bzw. Copy-Mode o) öffnet URLs im Browser und Dateien im Dateimanager.
@@ -138,3 +152,4 @@ font_smaller = "ctrl+minus"
 font_reset = "ctrl+0"
 theme_picker = "ctrl+shift+p"
 toggle_crt = "ctrl+shift+r"
+toggle_effects = "ctrl+shift+x"

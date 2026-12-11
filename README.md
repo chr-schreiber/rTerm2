@@ -14,6 +14,7 @@ iTerm2-inspired terminal emulator for Linux (X11 and Wayland) and macOS, written
 - **GPU rendering** with wgpu (Vulkan/OpenGL on Linux, Metal on macOS), CPU renderer as fallback
 - **Scrollback search** and a vim-style **copy mode** – select and copy text without a mouse
 - **CRT filter** (Ctrl+Shift+R): curved glass, scanlines, glow – like an old tube monitor
+- **Typing effects** (Ctrl+Shift+X) inspired by [TEXTREME](https://github.com/cis-ash/TEXTREME): screen shake, color flash, sparks, laser on Enter, deleted characters fly away
 - **Clickable links** like in iTerm2: URLs, file paths and OSC 8 hyperlinks – Ctrl+click or from copy mode
 - **Markdown viewer `mdv`:** Ctrl+click on a `.md` file shows it rendered in a new pane – or run `mdv README.md` in any terminal
 - **OSC 52 clipboard:** copying in tmux, vim or over SSH lands in the local clipboard (Linux and macOS)
@@ -124,6 +125,7 @@ size = 14.0
 | Copy / paste | Ctrl+Shift+C / Ctrl+Shift+V | ⌘C / ⌘V |
 | Choose color scheme | Ctrl+Shift+P | |
 | CRT filter on / off | Ctrl+Shift+R | |
+| Typing effects on / off | Ctrl+Shift+X | |
 | Search scrollback | Ctrl+Shift+F | ⌘F |
 | Copy mode | Ctrl+Shift+Space | ⇧⌘C |
 | Open link | Ctrl+click (macOS: ⌘+click too), in copy mode **o** | ⌘+click |
@@ -166,7 +168,7 @@ close_pane  = "none"                          # disable the action
 
 Modifiers: `ctrl`, `shift`, `alt`, `altgr`, `super`. Keys: letters/digits/characters, `plus`, `minus`, `equal`, `enter`, `tab`, `space`, `escape`, `backspace`, `delete`, `insert`, `home`, `end`, `pageup`, `pagedown`, `left`, `right`, `up`, `down`, `f1`–`f12`. If a shortcut is already bound to another action, the config entry wins. Errors (unknown action or key) are reported at startup.
 
-Actions: `new_window`, `new_tab`, `next_tab`, `prev_tab`, `select_tab_1` … `select_tab_9`, `split_right`, `split_down`, `close_pane`, `toggle_zoom`, `focus_left/right/up/down`, `resize_left/right/up/down`, `scroll_page_up`, `scroll_page_down`, `copy`, `paste`, `font_bigger`, `font_smaller`, `font_reset`, `theme_picker`, `toggle_crt`, `search`, `copy_mode`.
+Actions: `new_window`, `new_tab`, `next_tab`, `prev_tab`, `select_tab_1` … `select_tab_9`, `split_right`, `split_down`, `close_pane`, `toggle_zoom`, `focus_left/right/up/down`, `resize_left/right/up/down`, `scroll_page_up`, `scroll_page_down`, `copy`, `paste`, `font_bigger`, `font_smaller`, `font_reset`, `theme_picker`, `toggle_crt`, `toggle_effects`, `search`, `copy_mode`.
 
 To see how rterm2 interprets a key: `RUST_LOG=rterm2=debug rterm2`.
 
@@ -204,6 +206,19 @@ glow = 0.3          # 0 … 1
 ```
 
 The filter needs the GPU renderer; with `renderer = "cpu"` it has no effect.
+
+## Typing effects
+
+**Ctrl+Shift+X** makes typing feel meaty, like the editor [TEXTREME](https://github.com/cis-ash/TEXTREME): the content shakes, the pane background flashes, sparks fly from the cursor (explosion for `.`, streaks for `-`, fountain for `!`, ring for `?`, confetti on paste), Enter fires an orange laser across the line and Backspace flings the deleted character away. Purely visual – nothing different is sent to the program. Works with the GPU and the CPU renderer, also combined with the CRT filter.
+
+```toml
+[effects]
+enabled = false     # on at startup
+shake = 1.0         # 0 = off, 1 = normal, up to 3
+flash = 0.5         # background flash
+particles = 1.0     # sparks, explosions, laser
+letters = true      # Backspace flings the character away
+```
 
 ## Clipboard from programs (OSC 52)
 
@@ -291,6 +306,7 @@ Files in `src/` unless noted otherwise.
 | `pane.rs` | PTY + `Term` + event proxy (one pane = one terminal) |
 | `gpu.rs` + `shader.wgsl` | GPU renderer: glyph atlas, instances, one draw call |
 | `crt.rs` + `crt.wgsl` | CRT filter: post-processing pass, curvature for the mouse – unit-tested |
+| `effects.rs` | typing effects: shake, flash, particles, flying letters – unit-tested |
 | `quad.rs` | clipping, atlas packer, sRGB – unit-tested |
 | `renderer.rs` | `Canvas` interface, CPU framebuffer, terminal drawing |
 | `font.rs` | font loading, cell size, glyph cache |
