@@ -1,5 +1,6 @@
 use std::collections::HashMap;
 use std::path::PathBuf;
+use std::time::Duration;
 
 use serde::Deserialize;
 
@@ -43,6 +44,214 @@ pub struct Config {
     pub links: LinksConfig,
     /// Fensterrahmen und Titelleiste: "full" (Standard), "minimal" oder "none"
     pub decorations: Decorations,
+    /// Mauszeiger: "c64" (Standard), "dos", "amiga", "amiga3", "atari", "mac", "os2" oder "system"
+    pub pointer: PointerStyle,
+    /// Textcursor: "block" (Standard), "beam" (|), "underline" (_) oder ein Retro-Stil
+    /// ("c64", "dos", "amiga", "atari", "mac", "apple2", "spectrum")
+    pub cursor_style: CursorStyle,
+    /// Blinken des Textcursors: "auto" (Standard, wie im Original des Stils), "off",
+    /// "blink" (an/aus) oder "fade" (weiches Pulsieren)
+    pub cursor_blink: CursorBlink,
+}
+
+/// `cursor_style`: die Grundformen "block" | "beam" | "underline" oder ein Textcursor im Stil
+/// klassischer Systeme (siehe `renderer::draw_cursor`). Programme (vim, zsh im vi-Modus …) können
+/// die Form per DECSCUSR trotzdem ändern – dann wird die gewünschte Grundform gezeichnet.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum CursorStyle {
+    #[default]
+    Block,
+    Beam,
+    Underline,
+    /// Inverser Block in Textfarbe
+    C64,
+    /// Dicker Unterstrich in Textfarbe, schnelles VGA-Blinken
+    Dos,
+    /// Oranger Block der AmigaShell 1.3, ruhig
+    Amiga,
+    /// Inverser Block (TOS/VT52)
+    Atari,
+    /// Dünner Caret von 1 Pixel
+    Mac,
+    /// Schachbrett-Block des Apple IIe
+    Apple2,
+    /// Blinkendes inverses „L“ (auf leerer Zelle), sonst das Zeichen selbst invers
+    Spectrum,
+}
+
+impl CursorStyle {
+    pub const ALL: [CursorStyle; 10] = [
+        Self::Block,
+        Self::Beam,
+        Self::Underline,
+        Self::C64,
+        Self::Dos,
+        Self::Amiga,
+        Self::Atari,
+        Self::Mac,
+        Self::Apple2,
+        Self::Spectrum,
+    ];
+
+    pub fn key(self) -> &'static str {
+        match self {
+            Self::Block => "block",
+            Self::Beam => "beam",
+            Self::Underline => "underline",
+            Self::C64 => "c64",
+            Self::Dos => "dos",
+            Self::Amiga => "amiga",
+            Self::Atari => "atari",
+            Self::Mac => "mac",
+            Self::Apple2 => "apple2",
+            Self::Spectrum => "spectrum",
+        }
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Block => "Block",
+            Self::Beam => "Balken |",
+            Self::Underline => "Unterstrich _",
+            Self::C64 => "Commodore 64",
+            Self::Dos => "MS-DOS",
+            Self::Amiga => "AmigaShell 1.3",
+            Self::Atari => "Atari ST (TOS)",
+            Self::Mac => "Classic Mac OS",
+            Self::Apple2 => "Apple IIe",
+            Self::Spectrum => "ZX Spectrum",
+        }
+    }
+
+    /// Grundform für den Terminal-Kern: entspricht die aktuelle Form ihr, wird der Retro-Cursor
+    /// gezeichnet; hat ein Programm eine andere gesetzt, die Grundform des Programms.
+    pub fn base_shape(self) -> BaseShape {
+        match self {
+            Self::Beam | Self::Mac => BaseShape::Beam,
+            Self::Underline | Self::Dos => BaseShape::Underline,
+            _ => BaseShape::Block,
+        }
+    }
+
+    /// Blinken im Original (halbe Periode); `None` = ruhig. Gilt bei `cursor_blink = "auto"`,
+    /// bei "blink" bestimmt es das Tempo.
+    pub fn native_blink(self) -> Option<Duration> {
+        let ms = Duration::from_millis;
+        match self {
+            Self::Block | Self::Beam | Self::Underline | Self::Amiga => None,
+            // KERNAL: alle 20 Interrupts (60 Hz)
+            Self::C64 => Some(ms(333)),
+            // VGA-Textmodus: 16 Bilder an, 16 aus (70 Hz)
+            Self::Dos => Some(ms(229)),
+            Self::Atari => Some(ms(400)),
+            // Caret-Zeit 32 Ticks (60 Hz)
+            Self::Mac => Some(ms(533)),
+            Self::Apple2 => Some(ms(266)),
+            // FLASH: 16 Bilder (50 Hz)
+            Self::Spectrum => Some(ms(320)),
+        }
+    }
+}
+
+/// Grundform eines Textcursors (wie DECSCUSR)
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum BaseShape {
+    Block,
+    Beam,
+    Underline,
+}
+
+/// `cursor_blink = "auto" | "off" | "blink" | "fade"` (siehe `cursor.rs`)
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum CursorBlink {
+    /// Wie im Original des Stils (Grundformen: ruhig)
+    #[default]
+    Auto,
+    Off,
+    Blink,
+    Fade,
+}
+
+impl CursorBlink {
+    /// `Auto` steht vorn – darauf verlässt sich `picker::BLINK_AUTO`
+    pub const ALL: [CursorBlink; 4] = [Self::Auto, Self::Off, Self::Blink, Self::Fade];
+
+    pub fn key(self) -> &'static str {
+        match self {
+            Self::Auto => "auto",
+            Self::Off => "off",
+            Self::Blink => "blink",
+            Self::Fade => "fade",
+        }
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Auto => "wie im Original",
+            Self::Off => "ruhig",
+            Self::Blink => "blinkt",
+            Self::Fade => "pulsiert",
+        }
+    }
+}
+
+/// `pointer = "c64" | "dos" | "amiga" | "amiga3" | "atari" | "mac" | "os2" | "system"`
+/// (siehe `pointer.rs`)
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum PointerStyle {
+    #[default]
+    C64,
+    Dos,
+    Amiga,
+    Amiga3,
+    Atari,
+    Mac,
+    Os2,
+    System,
+}
+
+impl PointerStyle {
+    /// Reihenfolge in der Auswahl (Ctrl+Shift+P, Reiter „Mauszeiger“)
+    pub const ALL: [PointerStyle; 8] = [
+        Self::C64,
+        Self::Dos,
+        Self::Amiga,
+        Self::Amiga3,
+        Self::Atari,
+        Self::Mac,
+        Self::Os2,
+        Self::System,
+    ];
+
+    /// Wert in der config.toml
+    pub fn key(self) -> &'static str {
+        match self {
+            Self::C64 => "c64",
+            Self::Dos => "dos",
+            Self::Amiga => "amiga",
+            Self::Amiga3 => "amiga3",
+            Self::Atari => "atari",
+            Self::Mac => "mac",
+            Self::Os2 => "os2",
+            Self::System => "system",
+        }
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::C64 => "Commodore 64",
+            Self::Dos => "MS-DOS",
+            Self::Amiga => "Amiga Workbench 1.3",
+            Self::Amiga3 => "Amiga Workbench 3.1",
+            Self::Atari => "Atari ST (GEM)",
+            Self::Mac => "Classic Mac OS",
+            Self::Os2 => "OS/2 Warp",
+            Self::System => "System",
+        }
+    }
 }
 
 /// `decorations = "full" | "minimal" | "none"`
@@ -122,6 +331,9 @@ impl Default for Config {
             osc52: Osc52::default(),
             links: LinksConfig::default(),
             decorations: Decorations::default(),
+            pointer: PointerStyle::default(),
+            cursor_style: CursorStyle::default(),
+            cursor_blink: CursorBlink::default(),
         }
     }
 }

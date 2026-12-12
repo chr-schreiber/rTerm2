@@ -5,6 +5,7 @@ use alacritty_terminal::term::search::Match;
 use alacritty_terminal::term::Term;
 use alacritty_terminal::vte::ansi::CursorShape;
 
+use crate::config::{BaseShape, CursorStyle};
 use crate::font::FontAtlas;
 use crate::theme::{Rgb, Theme};
 
@@ -137,9 +138,14 @@ pub struct Highlights<'a> {
     pub current: Option<&'a Match>,
     /// Link unter Maus oder Copy-Cursor – wird unterstrichen
     pub link: Option<&'a Match>,
+    /// Zelle unter der Maus (Spalte, Bildschirmzeile) – wird invertiert (`pointer = "dos"`)
+    pub mouse: Option<(usize, usize)>,
 }
 
 /// Zeichnet den sichtbaren Bereich eines Terminals in `rect`.
+/// `cursor_style`: Form aus der Config (Retro-Stile siehe `draw_cursor`);
+/// `cursor_alpha`: Deckkraft eines blinkenden Cursors (255 = voll), siehe `cursor.rs`.
+#[allow(clippy::too_many_arguments)]
 pub fn draw_terminal<T: EventListener>(
     frame: &mut dyn Canvas,
     rect: Rect,
@@ -148,6 +154,8 @@ pub fn draw_terminal<T: EventListener>(
     theme: &Theme,
     focused: bool,
     highlights: &Highlights,
+    cursor_style: CursorStyle,
+    cursor_alpha: u8,
 ) {
     let (cw, ch) = (font.cell_w, font.cell_h);
     let screen_lines = term.screen_lines() as i32;
@@ -195,6 +203,11 @@ pub fn draw_terminal<T: EventListener>(
         } else {
             cw
         };
+        if highlights.mouse.is_some_and(|(col, r)| {
+            r == row as usize && (point.column.0..point.column.0 + w / cw.max(1)).contains(&col)
+        }) {
+            std::mem::swap(&mut fg, &mut bg);
+        }
 
         if bg != theme.background {
             frame.fill(rect, x, y, w, ch, bg);
@@ -219,27 +232,145 @@ pub fn draw_terminal<T: EventListener>(
         cursor.shape = CursorShape::HollowBlock;
     }
     let row = cursor.point.line.0 + offset;
+    // Blinken nur, wo der Cursor blinken soll (Config bzw. DECSCUSR) und nur in der aktiven Pane
+    let alpha = if focused && term.cursor_style().blinking {
+        cursor_alpha
+    } else {
+        255
+    };
     if cursor.shape != CursorShape::Hidden && row >= 0 && row < screen_lines {
-        let x = rect.x + cursor.point.column.0 * cw;
-        let y = rect.y + row as usize * ch;
-        match cursor.shape {
-            CursorShape::Block => {
-                frame.fill(rect, x, y, cw, ch, theme.cursor);
-                let c = term.grid()[cursor.point].c;
-                if c != ' ' && c != '\0' {
-                    frame.glyph(rect, font, c, x, y, theme.cursor_text);
+        let cell = &term.grid()[cursor.point];
+        let (mut fg, mut bg) = (theme.resolve(cell.fg), theme.resolve(cell.bg));
+        if cell.flags.contains(Flags::INVERSE) {
+            std::mem::swap(&mut fg, &mut bg);
+        }
+        let at = CursorCell {
+            x: rect.x + cursor.point.column.0 * cw,
+            y: rect.y + row as usize * ch,
+            c: cell.c,
+            fg,
+            bg,
+        };
+        draw_cursor(frame, rect, font, theme, cursor_style, cursor.shape, at, alpha);
+    }
+}
+
+/// Zelle unter dem Textcursor: Position in Pixeln, Zeichen und seine Farben.
+pub struct CursorCell {
+    pub x: usize,
+    pub y: usize,
+    pub c: char,
+    pub fg: Rgb,
+    pub bg: Rgb,
+}
+
+/// Grundform als Cursorform des Terminal-Kerns.
+pub fn term_shape(base: BaseShape) -> CursorShape {
+    match base {
+        BaseShape::Block => CursorShape::Block,
+        BaseShape::Beam => CursorShape::Beam,
+        BaseShape::Underline => CursorShape::Underline,
+    }
+}
+
+/// Oranger Cursor der AmigaShell 1.3 (Farbe 3 der Workbench-Palette)
+const AMIGA_CURSOR: Rgb = Rgb::hex(0xff8800);
+
+/// Zeichnet den Textcursor. `shape`: aktuelle Form laut Terminal (ggf. vom Programm gesetzt);
+/// passt sie zur Grundform eines Retro-Stils, wird dessen Cursor gezeichnet. `alpha`: Deckkraft
+/// beim Blinken – halb sichtbar wird die Cursorfarbe über Zellhintergrund bzw. Schrift gemischt.
+#[allow(clippy::too_many_arguments)]
+pub fn draw_cursor(
+    frame: &mut dyn Canvas,
+    clip: Rect,
+    font: &mut FontAtlas,
+    theme: &Theme,
+    style: CursorStyle,
+    shape: CursorShape,
+    at: CursorCell,
+    alpha: u8,
+) {
+    let (cw, ch) = (font.cell_w, font.cell_h);
+    let CursorCell { x, y, c, fg, bg } = at;
+    let has_char = c != ' ' && c != '\0';
+    let base = term_shape(style.base_shape());
+    let plain = matches!(
+        style,
+        CursorStyle::Block | CursorStyle::Beam | CursorStyle::Underline
+    );
+
+    if !plain && shape == base {
+        // Retro-Stile zeichnen in der Textfarbe der Zelle, wie die Originale
+        let ink = bg.blend(fg, alpha);
+        match style {
+            CursorStyle::C64 | CursorStyle::Atari | CursorStyle::Spectrum => {
+                // Inverser Block; ZX Spectrum zeigt auf leerer Zelle das Modus-Zeichen „L“,
+                // auch in der dunklen Phase (FLASH tauscht nur Tinte und Papier)
+                let glyph = match (has_char, style) {
+                    (true, _) => Some(c),
+                    (false, CursorStyle::Spectrum) => Some('L'),
+                    _ => None,
+                };
+                if alpha > 0 {
+                    frame.fill(clip, x, y, cw, ch, ink);
+                }
+                if let Some(g) = glyph.filter(|_| alpha > 0 || !has_char) {
+                    frame.glyph(clip, font, g, x, y, fg.blend(bg, alpha));
                 }
             }
-            CursorShape::Beam => frame.fill(rect, x, y, 2, ch, theme.cursor),
-            CursorShape::Underline => frame.fill(rect, x, y + ch - 2, cw, 2, theme.cursor),
-            CursorShape::HollowBlock => {
-                frame.fill(rect, x, y, cw, 1, theme.cursor);
-                frame.fill(rect, x, y + ch - 1, cw, 1, theme.cursor);
-                frame.fill(rect, x, y, 1, ch, theme.cursor);
-                frame.fill(rect, x + cw - 1, y, 1, ch, theme.cursor);
+            CursorStyle::Dos => {
+                // Zwei von 16 Rasterzeilen
+                let h = (ch / 8).max(2);
+                frame.fill(clip, x, y + ch - h, cw, h, ink);
             }
-            CursorShape::Hidden => {}
+            CursorStyle::Amiga => {
+                if alpha > 0 {
+                    frame.fill(clip, x, y, cw, ch, bg.blend(AMIGA_CURSOR, alpha));
+                    if has_char {
+                        frame.glyph(clip, font, c, x, y, fg.blend(bg, alpha));
+                    }
+                }
+            }
+            CursorStyle::Mac => {
+                let w = (ch / 16).max(1);
+                frame.fill(clip, x, y, w, ch, ink);
+            }
+            CursorStyle::Apple2 => {
+                // Schachbrett aus Apple-Pixeln (Zeichen 7×8)
+                let s = (ch / 8).max(1);
+                for j in (0..ch).step_by(s) {
+                    for i in (0..cw).step_by(s) {
+                        if ((i / s) + (j / s)) % 2 == 0 {
+                            frame.fill(clip, x + i, y + j, s.min(cw - i), s.min(ch - j), ink);
+                        }
+                    }
+                }
+            }
+            CursorStyle::Block | CursorStyle::Beam | CursorStyle::Underline => {}
         }
+        return;
+    }
+
+    if alpha == 0 {
+        return;
+    }
+    let color = bg.blend(theme.cursor, alpha);
+    match shape {
+        CursorShape::Block => {
+            frame.fill(clip, x, y, cw, ch, color);
+            if has_char {
+                frame.glyph(clip, font, c, x, y, fg.blend(theme.cursor_text, alpha));
+            }
+        }
+        CursorShape::Beam => frame.fill(clip, x, y, 2, ch, color),
+        CursorShape::Underline => frame.fill(clip, x, y + ch - 2, cw, 2, color),
+        CursorShape::HollowBlock => {
+            frame.fill(clip, x, y, cw, 1, theme.cursor);
+            frame.fill(clip, x, y + ch - 1, cw, 1, theme.cursor);
+            frame.fill(clip, x, y, 1, ch, theme.cursor);
+            frame.fill(clip, x + cw - 1, y, 1, ch, theme.cursor);
+        }
+        CursorShape::Hidden => {}
     }
 }
 

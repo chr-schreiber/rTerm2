@@ -36,6 +36,36 @@ renderer = "auto"
 # in GNOME z. B. mit Super + Ziehen, Größe ändern mit Alt+F8, maximieren mit Super+↑.
 decorations = "full"
 
+# Mauszeiger im Retro-Stil aus groben Pixeln:
+#   "c64"    = Pfeil, Textcursor und Hand in Schwarz und C64-Hellblau (Standard)
+#   "dos"    = Pfeil des MS-Maustreibers; über Text wie im Textmodus die invertierte Zelle,
+#              die Zeichen für Zeichen und Zeile für Zeile springt
+#   "amiga"  = der rote Zeiger der Workbench 1.3, überall
+#   "amiga3" = derselbe Zeiger in Schwarz/Weiß/Grau der Workbench 2.x/3.x
+#   "atari"  = GEM-Mausformen des Atari ST: Pfeil, I-Balken, zeigende Hand (feine Pixel)
+#   "mac"    = Classic Mac OS: QuickDraw-Pfeil und I-Beam, HyperCard-Hand (feine Pixel)
+#   "os2"    = OS/2 Warp: weißer Pfeil und I-Beam (feine Pixel)
+#   "system" = die Zeiger des Systems
+# Zum Ändern der Größe (Fensterkanten, Trennlinien) bleiben immer die des Systems.
+pointer = "c64"
+
+# Textcursor: "block" (Standard), "beam" (Balken |), "underline" (Unterstrich _) oder im Stil
+# klassischer Systeme:
+#   "c64"      = inverser Block in Textfarbe
+#   "dos"      = dicker Unterstrich in Textfarbe (VGA-Textmodus)
+#   "amiga"    = oranger Block der AmigaShell 1.3
+#   "atari"    = inverser Block (TOS/VT52)
+#   "mac"      = dünner Caret
+#   "apple2"   = Schachbrett-Block des Apple IIe
+#   "spectrum" = inverses „L“ auf leerer Zelle, sonst das Zeichen invers
+# Programme wie vim oder zsh im vi-Modus können die Form selbst umschalten (DECSCUSR).
+cursor_style = "block"
+# Blinken: "auto" (Standard: wie im Original des Stils – Block/Balken/Unterstrich und AmigaShell
+# ruhig, die übrigen Retro-Stile in ihrem Originaltakt), "off", "blink" (an/aus) oder "fade"
+# (weiches Pulsieren). Beim Tippen ist der Cursor immer sichtbar; in inaktiven Fenstern und
+# Panes blinkt er nicht. Beides lässt sich auch in Ctrl+Shift+P (Reiter „Textcursor“) wählen.
+cursor_blink = "auto"
+
 # OSC 52: Programme im Terminal (tmux, vim, neovim, auch über SSH) und die Zwischenablage.
 #   "copy"       = dürfen hineinschreiben (Standard)
 #   "paste"      = dürfen sie lesen

@@ -96,6 +96,9 @@ shell = "/usr/bin/zsh -l"
 padding = 6
 renderer = "auto"   # "auto" (GPU, sonst CPU), "gpu" oder "cpu"
 decorations = "full" # "minimal": schmale Titelleiste und Rahmen in Schemafarben; "none": ohne beides
+pointer = "c64"     # Retro-Mauszeiger: "c64", "dos", "amiga" (WB 1.3), "amiga3", "atari", "mac", "os2" oder "system"
+cursor_style = "block" # Textcursor: "block", "beam", "underline" oder retro: "c64", "dos", "amiga", "atari", "mac", "apple2", "spectrum"
+cursor_blink = "auto"  # "auto" (wie im Original), "off", "blink" (an/aus) oder "fade" (weiches Pulsieren)
 
 [font]
 path = "/usr/share/fonts/TTF/JetBrainsMono-Regular.ttf"
@@ -180,6 +183,9 @@ Welche Taste rterm2 wie sieht: `RUST_LOG=rterm2=debug rterm2`.
 - tippen: filtern (unscharf, „tn“ findet „Tokyo Night“), Backspace löscht
 - **Enter** übernimmt und speichert `theme = "…"` in der `config.toml` (Kommentare und Rest bleiben erhalten)
 - **Esc** kehrt zum vorherigen Schema zurück
+- **Tab** / **Shift+Tab** (oder ←/→) wechselt zwischen den Reitern **Farbschema**, **Mauszeiger** und **Textcursor** – alles sofort live; **Enter** speichert jede Änderung in der `config.toml`, **Esc** setzt alles zurück
+  - Mauszeiger: C64, MS-DOS, Amiga Workbench 1.3/3.1, Atari ST, Classic Mac OS, OS/2 Warp oder System, jeweils mit Vorschau (`pointer = "…"`)
+  - Textcursor: Block, Balken, Unterstrich oder ein Retro-Cursor (C64, MS-DOS, AmigaShell, Atari ST, Classic Mac, Apple IIe, ZX Spectrum); die **Leertaste** schaltet das Blinken weiter: wie im Original (jeder Retro-Cursor in seinem Originaltakt), ruhig, blinkend oder weich pulsierend (`cursor_style`, `cursor_blink`); beim Tippen bleibt der Cursor sichtbar, Programme wie vim können die Form weiterhin umschalten
 
 Eingebaut: iTerm2 Default, iTerm2 Light, Solarized Dark/Light, Dracula, Gruvbox Dark, Nord, One Dark, Tokyo Night, Catppuccin Mocha, dazu für den CRT-Filter die einfarbigen Green Phosphor und Amber Phosphor.
 
@@ -316,8 +322,10 @@ Dateien in `src/`, sofern nicht anders angegeben.
 | `mouse.rs` | Pixel → Zelle, Maus-Escape-Sequenzen (SGR/X10), Paste-Aufbereitung |
 | `input.rs` | winit-Taste → Name/Modifikatoren, Tasten → Escape-Sequenzen, Option-Taste auf dem Mac |
 | `theme.rs` | Farbschema, eingebaute Schemas, Schema-Bibliothek, `.itermcolors`-Import, 256-Farben-Palette |
-| `picker.rs` | Zustand der Schema-Auswahl (Filter, Cursor) – unit-getestet |
-| `overlay.rs` | Zeichnet die Schema-Auswahl |
+| `picker.rs` | Zustand der Auswahl (Reiter, Filter, Cursor) – unit-getestet |
+| `overlay.rs` | Zeichnet die Auswahl (Farbschemas, Mauszeiger) |
+| `pointer.rs` | Retro-Mauszeiger (C64, MS-DOS, Amiga, Atari ST, Mac, OS/2) als ASCII-Art |
+| `cursor.rs` | Blinken des Textcursors (an/aus, weiches Pulsieren) – unit-getestet |
 | `persist.rs` | Schreibt `theme = …` in die config.toml zurück – unit-getestet |
 | `config.rs` | TOML-Konfiguration |
 | `markdown.rs` | `.md`-Links in mdv öffnen: `mdv` finden, Viewer-Befehl – unit-getestet |

@@ -17,9 +17,10 @@ use winit::keyboard::{Key, ModifiersState, NamedKey};
 use winit::window::{CursorIcon, ResizeDirection, Window, WindowId};
 
 use crate::clipboard::{clip_get, clip_set, is_primary, ClipboardReply};
-use crate::config::{Config, Decorations, APP_NAME};
+use crate::config::{Config, CursorBlink, CursorStyle, Decorations, PointerStyle, APP_NAME};
 use crate::copymode::{CopyState, Outcome};
 use crate::crt;
+use crate::cursor;
 use crate::decor;
 use crate::effects::{self, Effects, Shifted, Spot};
 use crate::font::FontAtlas;
@@ -33,7 +34,8 @@ use crate::mouse;
 use crate::overlay;
 use crate::pane::{self, Pane, PaneId};
 use crate::persist;
-use crate::picker::ThemePicker;
+use crate::picker::{PickerTab, ThemePicker};
+use crate::pointer::Pointers;
 use crate::poll::{self, PollSchedule};
 use crate::renderer::{self, Canvas, Frame, Highlights, Rect};
 use crate::tab::Tab;
@@ -84,12 +86,18 @@ struct Scene<'a> {
     copy: Option<CopyView<'a>>,
     /// Link unter der Maus
     hover: Option<(PaneId, &'a Match)>,
+    /// Invertierte Zelle unter der Maus (`pointer = "dos"`): Pane, Spalte, Zeile
+    mouse_cell: Option<(PaneId, usize, usize)>,
     /// Eigene Titelleiste (`decorations = "minimal"`)
     titlebar: Option<decor::TitleBar<'a>>,
     /// Breite des eigenen Fensterrahmens (0 = keiner)
     border: usize,
     /// Tipp-Effekte (Wackeln, Blitz, Partikel)
     fx: &'a Effects,
+    /// Form des Textcursors aus der Config
+    cursor_style: CursorStyle,
+    /// Deckkraft des blinkenden Textcursors (255 = voll)
+    cursor_alpha: u8,
 }
 
 /// Was der Copy-Mode zum Zeichnen braucht.
@@ -211,14 +219,20 @@ fn paint_panes(canvas: &mut dyn Canvas, font: &mut FontAtlas, s: &Scene) {
             canvas.fill(*rect, rect.x, rect.y, rect.w, rect.h, bg);
         }
         let focused = *id == s.tab.focused;
+        let mouse = s
+            .mouse_cell
+            .filter(|(p, _, _)| p == id)
+            .map(|(_, col, row)| (col, row));
         let highlights = match &s.copy {
             Some(c) if c.pane == *id => Highlights {
                 marks: c.marks,
                 current: c.current,
                 link: c.link,
+                mouse,
             },
             _ => Highlights {
                 link: s.hover.filter(|(p, _)| p == id).map(|(_, l)| l),
+                mouse,
                 ..Highlights::default()
             },
         };
@@ -232,6 +246,8 @@ fn paint_panes(canvas: &mut dyn Canvas, font: &mut FontAtlas, s: &Scene) {
                 s.theme,
                 focused,
                 &highlights,
+                s.cursor_style,
+                s.cursor_alpha,
             );
         }
         if multiple && !focused && INACTIVE_DIM > 0 {
@@ -312,6 +328,12 @@ struct WindowState {
     maximized: bool,
     /// Laufende Tipp-Effekte
     fx: Effects,
+    /// Eigene Mauszeiger (`pointer = "c64"/"dos"/"amiga"` …), sonst die des Systems
+    pointers: Option<Pointers>,
+    /// Seit wann der Textcursor blinkt (zurückgesetzt bei Tastendruck und Fokus)
+    blink_since: Instant,
+    /// Zuletzt gezeichnete Deckkraft des Textcursors
+    blink_alpha: u8,
 }
 
 /// Was die Maus gerade tut.
@@ -328,6 +350,10 @@ struct MouseState {
     reported: Option<(PaneId, u8)>,
     last_cell: Option<(usize, usize)>,
     icon: CursorIcon,
+    /// Zelle unter der Maus (Pane, Spalte, Zeile im sichtbaren Bereich), nur `pointer = "dos"`
+    cell: Option<(PaneId, usize, usize)>,
+    /// Maus steht im Fenster
+    inside: bool,
     /// Zelle unter der Maus und der Link dort (wird unterstrichen)
     hover: Option<(PaneId, Point, Option<Link>)>,
     /// Titelleisten-Knopf unter der Maus bzw. gedrückt (`minimal`)
@@ -340,6 +366,51 @@ struct MouseState {
 }
 
 impl WindowState {
+    /// Eigene Mauszeiger neu erzeugen (Skalierung oder Zellgröße geändert).
+    fn load_pointers(&mut self, event_loop: &ActiveEventLoop, style: PointerStyle) {
+        self.pointers = Pointers::new(event_loop, style, self.window.scale_factor());
+        self.apply_cursor();
+    }
+
+    fn apply_cursor(&self) {
+        self.window.set_cursor_visible(!self.cell_pointer());
+        match &self.pointers {
+            Some(p) => self.window.set_cursor(p.cursor(self.mouse.icon)),
+            None => self.window.set_cursor(self.mouse.icon),
+        }
+    }
+
+    /// `pointer = "dos"` über Text: statt des Zeigers wird die Zelle darunter invertiert.
+    fn cell_pointer(&self) -> bool {
+        self.pointers.as_ref().is_some_and(|p| p.cell)
+            && matches!(self.mouse.icon, CursorIcon::Text | CursorIcon::Pointer)
+    }
+
+    /// Zelle unter der Maus für `pointer = "dos"` merken; neu zeichnen, wenn sie wechselt.
+    fn update_mouse_cell(&mut self, padding: usize, x: f64, y: f64) {
+        if !self.pointers.as_ref().is_some_and(|p| p.cell) {
+            return;
+        }
+        let area = self.content_area();
+        let cell = self.tab().pane_at(area, x, y).and_then(|(id, rect)| {
+            let term = self.tab().panes.get(&id)?.term.lock();
+            let (col, row, _) = mouse::cell_at(
+                rect.inset(padding),
+                self.font.cell_w,
+                self.font.cell_h,
+                term.columns(),
+                term.screen_lines(),
+                x,
+                y,
+            );
+            Some((id, col, row))
+        });
+        if cell != self.mouse.cell {
+            self.mouse.cell = cell;
+            self.window.request_redraw();
+        }
+    }
+
     fn full_area(&self) -> Rect {
         let s = self.window.inner_size();
         Rect {
@@ -710,37 +781,87 @@ impl App {
         }
     }
 
-    /// Tastatur, solange die Schema-Auswahl offen ist: Vorschau sofort, Enter übernimmt, Esc setzt zurück.
-    fn picker_key(&mut self, wid: WindowId, event: &KeyEvent) {
+    /// Mauszeiger-Stil wechseln (Vorschau in der Auswahl): alle Fenster bekommen ihn sofort.
+    fn set_pointer(&mut self, event_loop: &ActiveEventLoop, style: PointerStyle) {
+        if style == self.config.pointer {
+            return;
+        }
+        self.config.pointer = style;
+        let padding = self.config.padding as usize;
+        for st in self.windows.values_mut() {
+            st.load_pointers(event_loop, style);
+            // `dos`: die invertierte Zelle gleich zeigen, nicht erst nach der nächsten Bewegung
+            if st.mouse.inside {
+                let (x, y) = st.cursor_pos;
+                st.update_mouse_cell(padding, x, y);
+            }
+            st.window.request_redraw();
+        }
+    }
+
+    /// Merkt sich den Mauszeiger-Stil in der config.toml.
+    fn save_pointer(&self) {
+        let Some(path) = Config::path() else { return };
+        let key = self.config.pointer.key();
+        match persist::save_top_level(&path, "pointer", key) {
+            Ok(()) => log::info!("Mauszeiger „{key}“ in {} gespeichert", path.display()),
+            Err(e) => log::error!("Config schreiben ({}): {e}", path.display()),
+        }
+    }
+
+    /// Tastatur, solange die Auswahl offen ist: Vorschau sofort, Enter übernimmt, Esc setzt zurück.
+    /// Tab/→ bzw. Shift+Tab/← wechselt zwischen den Reitern Farbschema, Mauszeiger und Textcursor.
+    fn picker_key(&mut self, event_loop: &ActiveEventLoop, wid: WindowId, event: &KeyEvent) {
         enum Outcome {
             Stay,
             Apply,
             Cancel,
         }
-        let ctrl = self
-            .windows
-            .get(&wid)
-            .is_some_and(|w| w.modifiers.control_key());
+        let (ctrl, shift) = self.windows.get(&wid).map_or((false, false), |w| {
+            (w.modifiers.control_key(), w.modifiers.shift_key())
+        });
         let Some((_, picker)) = self.picker.as_mut() else {
             return;
         };
         let names = self.themes.names();
+        // Mauszeiger und Textcursor: feste Liste, kein Filter
+        let on_list = picker.tab != PickerTab::Theme;
+        let count = match picker.tab {
+            PickerTab::Theme => 0,
+            PickerTab::Pointer => PointerStyle::ALL.len(),
+            PickerTab::Cursor => CursorStyle::ALL.len(),
+        };
+        // Zeile hoch/runter im aktiven Reiter
+        let step = |picker: &mut ThemePicker, delta: isize| {
+            if on_list {
+                picker.move_choice(count, delta);
+            } else {
+                picker.move_by(&names, delta);
+            }
+        };
         let mut outcome = Outcome::Stay;
         match &event.logical_key {
-            Key::Named(NamedKey::ArrowUp) => picker.move_by(&names, -1),
-            Key::Named(NamedKey::ArrowDown) => picker.move_by(&names, 1),
-            Key::Named(NamedKey::PageUp) => picker.move_by(&names, -8),
-            Key::Named(NamedKey::PageDown) => picker.move_by(&names, 8),
-            Key::Named(NamedKey::Home) => picker.move_by(&names, -10_000),
-            Key::Named(NamedKey::End) => picker.move_by(&names, 10_000),
+            Key::Named(NamedKey::Tab) => picker.switch_tab(!shift),
+            Key::Named(NamedKey::ArrowRight) => picker.switch_tab(true),
+            Key::Named(NamedKey::ArrowLeft) => picker.switch_tab(false),
+            Key::Named(NamedKey::ArrowUp) => step(picker, -1),
+            Key::Named(NamedKey::ArrowDown) => step(picker, 1),
+            Key::Named(NamedKey::PageUp) => step(picker, -8),
+            Key::Named(NamedKey::PageDown) => step(picker, 8),
+            Key::Named(NamedKey::Home) => step(picker, -10_000),
+            Key::Named(NamedKey::End) => step(picker, 10_000),
             Key::Named(NamedKey::Enter) => outcome = Outcome::Apply,
             Key::Named(NamedKey::Escape) => outcome = Outcome::Cancel,
-            Key::Named(NamedKey::Backspace) => picker.pop(),
+            Key::Named(NamedKey::Backspace) if !on_list => picker.pop(),
+            Key::Named(NamedKey::Space) if picker.tab == PickerTab::Cursor => {
+                picker.cycle_blink(CursorBlink::ALL.len())
+            }
             Key::Character(c) if ctrl => match c.to_lowercase().as_str() {
-                "p" | "k" => picker.move_by(&names, -1),
-                "n" | "j" => picker.move_by(&names, 1),
+                "p" | "k" => step(picker, -1),
+                "n" | "j" => step(picker, 1),
                 _ => {}
             },
+            _ if on_list => {}
             _ => {
                 if let Some(text) = &event.text {
                     for c in text.chars().filter(|c| !c.is_control()) {
@@ -751,26 +872,119 @@ impl App {
         }
         let selected = picker.selected(&names);
         let original = picker.original;
+        let pointer = PointerStyle::ALL[picker.pointer];
+        let pointer_original = PointerStyle::ALL[picker.pointer_original];
+        let look = (
+            CursorStyle::ALL[picker.cursor_style],
+            CursorBlink::ALL[picker.cursor_blink],
+        );
+        let look_original = (
+            CursorStyle::ALL[picker.cursor_style_original],
+            CursorBlink::ALL[picker.cursor_blink_original],
+        );
 
         match outcome {
             Outcome::Stay => {
                 if let Some(i) = selected {
                     self.set_theme(i);
                 }
+                self.set_pointer(event_loop, pointer);
+                self.set_cursor_look(look.0, look.1);
             }
             Outcome::Apply => {
                 self.picker = None;
                 self.set_theme(selected.unwrap_or(original));
                 self.save_theme();
+                self.set_pointer(event_loop, pointer);
+                if pointer != pointer_original {
+                    self.save_pointer();
+                }
+                self.set_cursor_look(look.0, look.1);
+                if look != look_original {
+                    self.save_cursor_look();
+                }
             }
             Outcome::Cancel => {
                 self.picker = None;
                 self.set_theme(original);
+                self.set_pointer(event_loop, pointer_original);
+                self.set_cursor_look(look_original.0, look_original.1);
             }
         }
         if let Some(w) = self.windows.get(&wid) {
             w.window.request_redraw();
         }
+    }
+
+    /// Einstellungen des Terminal-Kerns für neue Panes (OSC 52, Standard-Cursor).
+    fn term_config(&self) -> alacritty_terminal::term::Config {
+        pane::term_config(
+            self.config.osc52,
+            self.config.cursor_style,
+            self.config.cursor_blink,
+        )
+    }
+
+    /// Textcursor wechseln (Vorschau in der Auswahl): gilt sofort für alle Panes.
+    fn set_cursor_look(&mut self, style: CursorStyle, blink: CursorBlink) {
+        if (style, blink) == (self.config.cursor_style, self.config.cursor_blink) {
+            return;
+        }
+        self.config.cursor_style = style;
+        self.config.cursor_blink = blink;
+        let config = self.term_config();
+        let now = Instant::now();
+        for st in self.windows.values_mut() {
+            for pane in st.tabs.iter().flat_map(|t| t.panes.values()) {
+                pane.set_config(config.clone());
+            }
+            st.blink_since = now;
+            st.window.request_redraw();
+        }
+    }
+
+    /// Merkt sich Form und Blinken des Textcursors in der config.toml.
+    fn save_cursor_look(&self) {
+        let Some(path) = Config::path() else { return };
+        let style = self.config.cursor_style.key();
+        let blink = self.config.cursor_blink.key();
+        let saved = persist::save_top_level(&path, "cursor_style", style)
+            .and_then(|()| persist::save_top_level(&path, "cursor_blink", blink));
+        match saved {
+            Ok(()) => log::info!(
+                "Textcursor „{style}“, Blinken „{blink}“ in {} gespeichert",
+                path.display()
+            ),
+            Err(e) => log::error!("Config schreiben ({}): {e}", path.display()),
+        }
+    }
+
+    /// Textcursor blinken lassen: Fenster mit Fokus neu zeichnen, wenn sich die Deckkraft ändert.
+    /// Gibt den nächsten Zeitpunkt zurück, zu dem das wieder nötig ist.
+    fn blink_cursors(&mut self, now: Instant) -> Option<Instant> {
+        let (style, blink) = (self.config.cursor_style, self.config.cursor_blink);
+        if cursor::effective(style, blink) == CursorBlink::Off {
+            return None;
+        }
+        let mut next: Option<Instant> = None;
+        for st in self.windows.values().filter(|w| w.focused) {
+            let blinking = {
+                let term = st.tab().focused_pane().term.lock();
+                term.cursor_style().blinking && term.mode().contains(TermMode::SHOW_CURSOR)
+            };
+            if !blinking {
+                continue;
+            }
+            let elapsed = now.saturating_duration_since(st.blink_since);
+            if cursor::alpha(style, blink, elapsed) != st.blink_alpha {
+                st.window.request_redraw();
+            }
+            if let Some(d) = cursor::next_change(style, blink, elapsed) {
+                let at = st.blink_since + d;
+                next = Some(next.map_or(at, |n| n.min(at)));
+            }
+        }
+        next
     }
 
     /// Neue Pane mit der Shell aus der Config (bzw. der Login-Shell).
@@ -789,7 +1003,7 @@ impl App {
         self.next_pane_id += 1;
         // Direkt nach dem Start läuft die Shell evtl. noch nicht (/proc meldet dann noch rterm2)
         self.poll.follow_up(Instant::now());
-        Pane::spawn(id, self.proxy.clone(), size, command, self.config.osc52)
+        Pane::spawn(id, self.proxy.clone(), size, command, self.term_config())
     }
 
     /// Fokussierte Pane teilen; `command` = Programm der neuen Pane (`None` = Shell).
@@ -863,7 +1077,7 @@ impl App {
         };
         let pane = self.spawn_pane(grid_size(area, &font, self.config.padding))?;
 
-        let st = WindowState {
+        let mut st = WindowState {
             window,
             backend,
             font,
@@ -880,7 +1094,11 @@ impl App {
             minimal: self.config.decorations == Decorations::Minimal,
             maximized: false,
             fx: Effects::default(),
+            pointers: None,
+            blink_since: Instant::now(),
+            blink_alpha: 255,
         };
+        st.load_pointers(event_loop, self.config.pointer);
         self.windows.insert(st.window.id(), st);
         Ok(())
     }
@@ -995,7 +1213,24 @@ impl App {
             }
             Action::ThemePicker => {
                 let names = self.themes.names();
-                self.picker = Some((wid, ThemePicker::new(&names, self.theme_idx)));
+                let pointer = PointerStyle::ALL
+                    .iter()
+                    .position(|&p| p == self.config.pointer)
+                    .unwrap_or(0);
+                let look = (
+                    CursorStyle::ALL
+                        .iter()
+                        .position(|&s| s == self.config.cursor_style)
+                        .unwrap_or(0),
+                    CursorBlink::ALL
+                        .iter()
+                        .position(|&b| b == self.config.cursor_blink)
+                        .unwrap_or(0),
+                );
+                self.picker = Some((
+                    wid,
+                    ThemePicker::new(&names, self.theme_idx, pointer, look),
+                ));
                 st.window.request_redraw();
             }
             Action::Copy => {
@@ -1342,6 +1577,8 @@ impl App {
         };
         st.cursor_pos = (x, y);
         st.raw_pos = (raw_x, raw_y);
+        st.mouse.inside = true;
+        st.update_mouse_cell(padding as usize, x, y);
         let mods = st.modifiers;
 
         // Titelleiste gedrückt und Maus bewegt: Fenster verschieben (übernimmt der Fenstermanager)
@@ -1438,8 +1675,12 @@ impl App {
             (None, None) => CursorIcon::Default,
         };
         if icon != st.mouse.icon {
-            st.window.set_cursor(icon);
+            let had_cell = st.cell_pointer();
             st.mouse.icon = icon;
+            st.apply_cursor();
+            if had_cell != st.cell_pointer() {
+                st.window.request_redraw();
+            }
         }
     }
 
@@ -1545,8 +1786,15 @@ impl App {
         if let Some((pwid, picker)) = &self.picker {
             if *pwid == wid {
                 let original = picker.original;
+                let pointer = PointerStyle::ALL[picker.pointer_original];
+                let look = (
+                    CursorStyle::ALL[picker.cursor_style_original],
+                    CursorBlink::ALL[picker.cursor_blink_original],
+                );
                 self.picker = None;
                 self.set_theme(original);
+                self.set_pointer(event_loop, pointer);
+                self.set_cursor_look(look.0, look.1);
             }
         }
         // Drop der Panes beendet die Shells.
@@ -1615,6 +1863,13 @@ impl App {
             maximized: st.maximized,
             focused: st.focused,
         });
+        let cursor_alpha = if st.focused {
+            let elapsed = Instant::now().saturating_duration_since(st.blink_since);
+            cursor::alpha(self.config.cursor_style, self.config.cursor_blink, elapsed)
+        } else {
+            255
+        };
+        st.blink_alpha = cursor_alpha;
         let scene = Scene {
             full,
             area,
@@ -1629,9 +1884,12 @@ impl App {
             picker,
             copy,
             hover,
+            mouse_cell: st.mouse.cell.filter(|_| st.cell_pointer()),
             titlebar,
             border,
             fx: &st.fx,
+            cursor_style: self.config.cursor_style,
+            cursor_alpha,
         };
         let font = &mut st.font;
 
@@ -1778,6 +2036,9 @@ impl ApplicationHandler<UserEvent> for App {
             let frame = now + effects::FRAME;
             next = Some(next.map_or(frame, |at| at.min(frame)));
         }
+        if let Some(at) = self.blink_cursors(now) {
+            next = Some(next.map_or(at, |n| n.min(at)));
+        }
         event_loop.set_control_flow(match next {
             Some(at) => ControlFlow::WaitUntil(at),
             None => ControlFlow::Wait,
@@ -1814,6 +2075,7 @@ impl ApplicationHandler<UserEvent> for App {
                     Err(e) => log::error!("Schrift neu laden: {e:#}"),
                 }
                 st.relayout(padding);
+                st.load_pointers(event_loop, self.config.pointer);
             }
 
             WindowEvent::ModifiersChanged(m) => st.modifiers = m.state(),
@@ -1828,8 +2090,12 @@ impl ApplicationHandler<UserEvent> for App {
                     st.altgr = false;
                 }
                 st.focused = focused;
-                if st.minimal {
-                    st.window.request_redraw(); // Titelleiste abgeblendet bzw. hell
+                st.blink_since = Instant::now();
+                let blinks = cursor::effective(self.config.cursor_style, self.config.cursor_blink)
+                    != CursorBlink::Off;
+                if st.minimal || blinks {
+                    // Titelleiste abgeblendet bzw. hell; blinkender Cursor ruhig bzw. wieder an
+                    st.window.request_redraw();
                 }
                 // Beim Zurückkommen gleich nachsehen – im Hintergrund galt das lange Intervall.
                 if focused {
@@ -1856,8 +2122,10 @@ impl ApplicationHandler<UserEvent> for App {
             }
 
             WindowEvent::KeyboardInput { event, .. } if event.state == ElementState::Pressed => {
+                // Beim Tippen ist der Cursor immer sichtbar; das Blinken beginnt von vorn
+                st.blink_since = Instant::now();
                 if self.picker.as_ref().is_some_and(|(p, _)| *p == wid) {
-                    self.picker_key(wid, &event);
+                    self.picker_key(event_loop, wid, &event);
                     return;
                 }
                 if st.copy.is_some() {
@@ -1915,7 +2183,11 @@ impl ApplicationHandler<UserEvent> for App {
             }
 
             WindowEvent::CursorLeft { .. } => {
+                st.mouse.inside = false;
                 st.clear_hover();
+                if st.mouse.cell.take().is_some() {
+                    st.window.request_redraw();
+                }
                 if st.mouse.button_hover.take().is_some() {
                     st.window.request_redraw();
                 }

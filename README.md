@@ -96,6 +96,9 @@ shell = "/usr/bin/zsh -l"
 padding = 6
 renderer = "auto"   # "auto" (GPU, else CPU), "gpu" or "cpu"
 decorations = "full" # "minimal": slim title bar and frame in theme colors; "none": neither
+pointer = "c64"     # retro mouse pointer: "c64", "dos", "amiga" (WB 1.3), "amiga3", "atari", "mac", "os2" or "system"
+cursor_style = "block" # text cursor: "block", "beam", "underline" or retro: "c64", "dos", "amiga", "atari", "mac", "apple2", "spectrum"
+cursor_blink = "auto"  # "auto" (like the original), "off", "blink" (on/off) or "fade" (smooth pulse)
 
 [font]
 path = "/usr/share/fonts/TTF/JetBrainsMono-Regular.ttf"
@@ -180,6 +183,9 @@ To see how rterm2 interprets a key: `RUST_LOG=rterm2=debug rterm2`.
 - type to filter (fuzzy: "tn" finds "Tokyo Night"), Backspace deletes
 - **Enter** applies it and saves `theme = "…"` to `config.toml` (comments and everything else are preserved)
 - **Esc** returns to the previous scheme
+- **Tab** / **Shift+Tab** (or ←/→) switches between the tabs **color scheme**, **mouse pointer** and **text cursor** – all applied live; **Enter** saves every change to `config.toml`, **Esc** reverts all of them
+  - mouse pointer: C64, MS-DOS, Amiga Workbench 1.3/3.1, Atari ST, Classic Mac OS, OS/2 Warp or System, each with a preview (`pointer = "…"`)
+  - text cursor: block, beam, underline or a retro cursor (C64, MS-DOS, AmigaShell, Atari ST, Classic Mac, Apple IIe, ZX Spectrum); **Space** cycles blinking: like the original (each retro cursor in its original rate), steady, blinking or smoothly pulsing (`cursor_style`, `cursor_blink`); typing keeps the cursor visible, programs like vim can still switch the shape
 
 Built in: iTerm2 Default, iTerm2 Light, Solarized Dark/Light, Dracula, Gruvbox Dark, Nord, One Dark, Tokyo Night, Catppuccin Mocha, and for the CRT filter the monochrome Green Phosphor and Amber Phosphor.
 
@@ -316,8 +322,10 @@ Files in `src/` unless noted otherwise.
 | `mouse.rs` | pixel → cell, mouse escape sequences (SGR/X10), paste preparation |
 | `input.rs` | winit key → name/modifiers, keys → escape sequences, Option key on macOS |
 | `theme.rs` | color schemes, built-in schemes, scheme library, `.itermcolors` import, 256-color palette |
-| `picker.rs` | state of the scheme picker (filter, cursor) – unit-tested |
-| `overlay.rs` | draws the scheme picker |
+| `picker.rs` | state of the picker (tabs, filter, cursor) – unit-tested |
+| `overlay.rs` | draws the picker (color schemes, mouse pointers) |
+| `pointer.rs` | retro mouse pointers (C64, MS-DOS, Amiga, Atari ST, Mac, OS/2) as ASCII art |
+| `cursor.rs` | blinking of the text cursor (on/off, smooth pulse) – unit-tested |
 | `persist.rs` | writes `theme = …` back to config.toml – unit-tested |
 | `config.rs` | TOML configuration |
 | `markdown.rs` | open `.md` links in mdv: find `mdv`, viewer command – unit-tested |

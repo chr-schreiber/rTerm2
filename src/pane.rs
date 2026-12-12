@@ -10,10 +10,12 @@ use alacritty_terminal::grid::Dimensions;
 use alacritty_terminal::sync::FairMutex;
 use alacritty_terminal::term::{self, Term};
 use alacritty_terminal::tty;
+use alacritty_terminal::vte::ansi;
 use winit::event_loop::EventLoopProxy;
 
 use crate::app::UserEvent;
 use crate::clipboard::{ClipboardReply, Osc52};
+use crate::config::{CursorBlink, CursorStyle};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct PaneId(pub u64);
@@ -42,6 +44,19 @@ impl EventListener for EventProxy {
         };
         let _ = self.proxy.send_event(ev);
     }
+}
+
+/// Einstellungen des Terminal-Kerns aus der Config: OSC 52 und der Standard-Cursor, solange ein
+/// Programm per DECSCUSR keinen eigenen setzt. Blinken ist nur vorgemerkt – ob und wie der Cursor
+/// blinkt, entscheidet beim Zeichnen `cursor_blink` (siehe `cursor.rs`).
+pub fn term_config(osc52: Osc52, style: CursorStyle, blink: CursorBlink) -> term::Config {
+    let mut config = term::Config::default();
+    config.osc52 = osc52.to_term();
+    config.default_cursor_style = ansi::CursorStyle {
+        shape: crate::renderer::term_shape(style.base_shape()),
+        blinking: crate::cursor::effective(style, blink) != CursorBlink::Off,
+    };
+    config
 }
 
 /// Grid-Größe in Zellen.
@@ -103,15 +118,13 @@ impl Pane {
         proxy: EventLoopProxy<UserEvent>,
         size: WindowSize,
         command: Option<Command>,
-        osc52: Osc52,
+        config: term::Config,
     ) -> anyhow::Result<Self> {
         let listener = EventProxy { proxy, pane: id };
         let grid = GridSize {
             cols: size.num_cols as usize,
             lines: size.num_lines as usize,
         };
-        let mut config = term::Config::default();
-        config.osc52 = osc52.to_term();
         let term = Term::new(config, &grid, listener.clone());
         let term = Arc::new(FairMutex::new(term));
 
@@ -176,6 +189,11 @@ impl Pane {
         } else {
             self.tab_label()
         }
+    }
+
+    /// Einstellungen des Terminal-Kerns zur Laufzeit ändern (z. B. Cursorform aus dem Menü).
+    pub fn set_config(&self, config: term::Config) {
+        self.term.lock().set_options(config);
     }
 
     pub fn size(&self) -> WindowSize {
