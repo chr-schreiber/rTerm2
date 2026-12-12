@@ -22,7 +22,7 @@ use crate::copymode::{CopyState, Outcome};
 use crate::crt;
 use crate::cursor;
 use crate::decor;
-use crate::effects::{self, Effects, Shifted, Spot};
+use crate::effects::{self, Effects, Shifted, Spot, WaveKind, Wavy};
 use crate::font::FontAtlas;
 use crate::gpu::{GpuContext, GpuRenderer};
 use crate::input;
@@ -193,7 +193,16 @@ fn paint(canvas: &mut dyn Canvas, font: &mut FontAtlas, s: &Scene) {
         dx,
         dy,
     };
-    paint_panes(shaken, font, s);
+    if s.fx.waving() {
+        // Welle beim Umschalten der Effekte: die Schrift springt, Hintergründe bleiben stehen
+        let wavy = &mut Wavy {
+            inner: &mut *shaken,
+            fx: s.fx,
+        };
+        paint_panes(wavy, font, s);
+    } else {
+        paint_panes(shaken, font, s);
+    }
     s.fx.draw(shaken, s.area, font, s.theme.background);
 
     if let Some(c) = &s.copy {
@@ -334,6 +343,8 @@ struct WindowState {
     blink_since: Instant,
     /// Zuletzt gezeichnete Deckkraft des Textcursors
     blink_alpha: u8,
+    /// Röhre geht an bzw. aus (Ctrl+Shift+R), seit wann – nur mit GPU
+    tube: Option<(crt::TubeKind, Instant)>,
 }
 
 /// Was die Maus gerade tut.
@@ -366,9 +377,11 @@ struct MouseState {
 }
 
 impl WindowState {
-    /// Eigene Mauszeiger neu erzeugen (Skalierung oder Zellgröße geändert).
+    /// Eigene Mauszeiger neu erzeugen (Skalierung oder Zellgröße geändert –
+    /// der Block von `dos` ist eine Zelle groß).
     fn load_pointers(&mut self, event_loop: &ActiveEventLoop, style: PointerStyle) {
-        self.pointers = Pointers::new(event_loop, style, self.window.scale_factor());
+        let cell = (self.font.cell_w, self.font.cell_h);
+        self.pointers = Pointers::new(event_loop, style, self.window.scale_factor(), cell);
         self.apply_cursor();
     }
 
@@ -692,13 +705,25 @@ impl App {
         st.window.request_redraw();
     }
 
-    /// Laufende Effekte weiterrechnen. `true`: es läuft noch etwas (nächstes Bild planen).
+    /// Laufende Effekte und Röhre an/aus weiterrechnen. `true`: es läuft noch etwas
+    /// (nächstes Bild planen).
     fn animate(&mut self, now: Instant) -> bool {
         let mut running = false;
         for st in self.windows.values_mut().filter(|w| w.fx.active()) {
             st.fx.tick(now);
             st.window.request_redraw();
             running |= st.fx.active();
+        }
+        // Röhre an/aus; ist sie fertig, noch ein letztes Bild ohne sie
+        for st in self.windows.values_mut() {
+            if let Some((kind, since)) = st.tube {
+                st.window.request_redraw();
+                if crt::tube(kind, now.saturating_duration_since(since)).is_some() {
+                    running = true;
+                } else {
+                    st.tube = None;
+                }
+            }
         }
         running
     }
@@ -1097,6 +1122,7 @@ impl App {
             pointers: None,
             blink_since: Instant::now(),
             blink_alpha: 255,
+            tube: None,
         };
         st.load_pointers(event_loop, self.config.pointer);
         self.windows.insert(st.window.id(), st);
@@ -1199,15 +1225,35 @@ impl App {
                 if self.crt_on && !matches!(st.backend, Backend::Gpu(_)) {
                     log::warn!("Der CRT-Filter braucht den GPU-Renderer (renderer = \"gpu\")");
                 }
-                for w in self.windows.values() {
+                // Wie ein alter Fernseher: die Röhre geht an bzw. aus (beim Ausschalten läuft
+                // der Filter noch, bis der Punkt verglommen ist)
+                let kind = if self.crt_on {
+                    crt::TubeKind::On
+                } else {
+                    crt::TubeKind::Off
+                };
+                let now = Instant::now();
+                for w in self.windows.values_mut() {
+                    if matches!(w.backend, Backend::Gpu(_)) {
+                        w.tube = Some((kind, now));
+                    }
                     w.window.request_redraw();
                 }
             }
             Action::ToggleEffects => {
                 self.fx_on = !self.fx_on;
                 log::info!("Tipp-Effekte {}", if self.fx_on { "an" } else { "aus" });
+                // Sofort sichtbar: eine Welle läuft durch die Zeichen – beim Ausschalten ein
+                // letztes Mal (sie läuft ab, danach wird nichts mehr animiert)
+                let kind = if self.fx_on {
+                    WaveKind::Wake
+                } else {
+                    WaveKind::Sleep
+                };
                 for w in self.windows.values_mut() {
                     w.fx.clear();
+                    let area = w.content_area();
+                    w.fx.wave(&self.config.effects, kind, area, w.font.cell_h);
                     w.window.request_redraw();
                 }
             }
@@ -1262,6 +1308,7 @@ impl App {
                         st.font = font;
                         st.font_size = size;
                         st.relayout(padding);
+                        st.load_pointers(event_loop, self.config.pointer);
                     }
                     Err(e) => log::error!("Schriftgröße: {e:#}"),
                 }
@@ -1812,9 +1859,13 @@ impl App {
         if size.width == 0 || size.height == 0 {
             return;
         }
-        let crt = self
-            .crt_on
-            .then(|| self.config.crt.params(st.window.scale_factor()));
+        let tube = st.tube.and_then(|(kind, since)| {
+            crt::tube(kind, Instant::now().saturating_duration_since(since))
+        });
+        let crt = (self.crt_on || tube.is_some()).then(|| crt::CrtParams {
+            tube: tube.unwrap_or(crt::Tube::IDLE),
+            ..self.config.crt.params(st.window.scale_factor())
+        });
         let full = st.full_area();
         let area = st.content_area();
         let bar = st.tabbar_rect();

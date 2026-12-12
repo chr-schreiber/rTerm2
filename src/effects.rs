@@ -1,5 +1,6 @@
 //! Tipp-Effekte wie im Editor TEXTREME (github.com/cis-ash/TEXTREME): Wackeln, Farbblitz,
 //! Funken am Cursor, Laser bei Enter und weggeschleuderte Zeichen bei Backspace.
+//! Beim Ein- und Ausschalten (Ctrl+Shift+X) läuft eine „La-Ola-Welle“ durch die Zeichen.
 //! Rein optisch – an das Programm im Terminal geht nichts anderes als sonst.
 //! Animiert wird nur, solange etwas zu sehen ist (danach keine Dauer-Neuzeichnung).
 
@@ -319,6 +320,52 @@ struct Flash {
     t: Timer,
 }
 
+/// Welle beim Umschalten der Effekte.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum WaveKind {
+    /// Eingeschaltet: die Zeichen springen nacheinander hoch, Funken an der Wellenfront
+    Wake,
+    /// Ausgeschaltet: die Zeichen sacken ab, federn einmal zurück und kommen zur Ruhe
+    Sleep,
+}
+
+/// „La-Ola-Welle“ über die Zeichen der Panes: nur die Schrift bewegt sich (siehe `Wavy`),
+/// Zellhintergründe bleiben stehen.
+struct Wave {
+    kind: WaveKind,
+    /// Inhaltsbereich des Fensters (alle Panes)
+    area: Rect,
+    /// Zellhöhe – Sprunghöhe und Funken skalieren damit
+    cell_h: f32,
+    /// Funkenmenge (`particles` aus der Config)
+    amount: f32,
+    t: Timer,
+}
+
+/// Wake: so lange läuft die Front von links nach rechts, …
+const WAKE_SPREAD_X: f32 = 0.6;
+/// … so viel später ist die unterste Zeile dran (die Welle läuft schräg)
+const WAKE_SPREAD_Y: f32 = 0.15;
+/// Dauer eines Sprungs
+const WAKE_HOP: f32 = 0.45;
+/// Sprunghöhe in Zellhöhen
+const WAKE_HEIGHT: f32 = 0.55;
+/// Funken an der Wellenfront pro Sekunde (bei `particles = 1`)
+const WAKE_SPARKS: f32 = 260.0;
+
+/// Sleep: Verzögerung von rechts nach links
+const SLEEP_SPREAD_X: f32 = 0.3;
+/// Dauer des Absackens und Nachfederns
+const SLEEP_TIME: f32 = 1.2;
+/// Tiefe des Absackens in Zellhöhen
+const SLEEP_DEPTH: f32 = 0.45;
+/// Abklingen und Frequenz der Feder (eine Schwingung ≈ 0,7 s)
+const SLEEP_DAMPING: f32 = 3.0;
+const SLEEP_OMEGA: f32 = TAU / 0.7;
+/// Grauer Staub, der beim Absacken herunterrieselt (bei `particles = 1`)
+const SLEEP_DUST: f32 = 90.0;
+const DUST: Rgb = Rgb::hex(0x9a9a9a);
+
 /// Wo getippt wurde.
 pub struct Spot {
     pub pane: PaneId,
@@ -338,6 +385,7 @@ pub struct Effects {
     lasers: Vec<Laser>,
     shake: Option<Shake>,
     flash: Option<Flash>,
+    wave: Option<Wave>,
     rng: Rng,
     last: Instant,
 }
@@ -350,6 +398,7 @@ impl Default for Effects {
             lasers: Vec::new(),
             shake: None,
             flash: None,
+            wave: None,
             rng: Rng::new(),
             last: Instant::now(),
         }
@@ -364,6 +413,7 @@ impl Effects {
             || !self.lasers.is_empty()
             || self.shake.is_some()
             || self.flash.is_some()
+            || self.wave.is_some()
     }
 
     /// Alles sofort beenden (Effekte abgeschaltet).
@@ -446,6 +496,128 @@ impl Effects {
         }
     }
 
+    /// Welle beim Umschalten starten (auch beim Ausschalten – sie läuft dann noch einmal ab).
+    /// `area`: Inhaltsbereich des Fensters, `cell_h`: Zellhöhe in Pixeln.
+    pub fn wave(&mut self, cfg: &EffectsConfig, kind: WaveKind, area: Rect, cell_h: usize) {
+        if !self.active() {
+            self.last = Instant::now();
+        }
+        let life = match kind {
+            WaveKind::Wake => WAKE_SPREAD_X + WAKE_SPREAD_Y + WAKE_HOP,
+            WaveKind::Sleep => SLEEP_SPREAD_X + SLEEP_TIME,
+        };
+        self.wave = Some(Wave {
+            kind,
+            area,
+            cell_h: cell_h as f32,
+            amount: EffectsConfig::level(cfg.particles),
+            t: Timer::new(life),
+        });
+    }
+
+    /// Senkrechte Verschiebung (Pixel, negativ = nach oben) eines Zeichens, dessen Zelle bei
+    /// (`x`, `y`) beginnt.
+    pub fn lift(&self, x: usize, y: usize) -> isize {
+        let Some(w) = &self.wave else { return 0 };
+        let fx = (x.saturating_sub(w.area.x) as f32 / w.area.w.max(1) as f32).clamp(0.0, 1.0);
+        let fy = (y.saturating_sub(w.area.y) as f32 / w.area.h.max(1) as f32).clamp(0.0, 1.0);
+        let offset = match w.kind {
+            WaveKind::Wake => {
+                let local = w.t.age - fx * WAKE_SPREAD_X - fy * WAKE_SPREAD_Y;
+                if !(0.0..WAKE_HOP).contains(&local) {
+                    return 0;
+                }
+                -(PI * local / WAKE_HOP).sin() * WAKE_HEIGHT * w.cell_h
+            }
+            WaveKind::Sleep => {
+                let local = w.t.age - (1.0 - fx) * SLEEP_SPREAD_X;
+                if !(0.0..SLEEP_TIME).contains(&local) {
+                    return 0;
+                }
+                // Gedämpfte Feder: erst nach unten, dann kleiner nach oben, dann Ruhe;
+                // zum Ende hin sanft auf 0, damit nichts springt
+                let fade = 1.0 - (local / SLEEP_TIME).powi(4);
+                (-SLEEP_DAMPING * local).exp()
+                    * (SLEEP_OMEGA * local).sin()
+                    * SLEEP_DEPTH
+                    * w.cell_h
+                    * fade
+            }
+        };
+        offset.round() as isize
+    }
+
+    /// Läuft gerade eine Welle (dann zeichnet `Wavy` die Schrift verschoben)?
+    pub fn waving(&self) -> bool {
+        self.wave.is_some()
+    }
+
+    /// Zuschnitt für springende Zeichen: senkrecht der ganze Inhaltsbereich, damit die oberste
+    /// und unterste Zeile nicht am Panerand abgeschnitten werden.
+    fn wave_clip(&self, clip: Rect) -> Rect {
+        match &self.wave {
+            Some(w) => Rect {
+                y: w.area.y,
+                h: w.area.h,
+                ..clip
+            },
+            None => clip,
+        }
+    }
+
+    /// Funken an der Wellenfront bzw. Staub beim Absacken – je Bild passend zur Zeit `dt`.
+    fn wave_particles(&mut self, dt: f32) {
+        let Some(w) = &self.wave else { return };
+        let (kind, area, unit, amount, age) = (
+            w.kind,
+            w.area,
+            w.cell_h / UNIT_CELL_H,
+            w.amount,
+            w.t.age,
+        );
+        let (rate, front) = match kind {
+            WaveKind::Wake if age < WAKE_SPREAD_X => (WAKE_SPARKS, age / WAKE_SPREAD_X),
+            WaveKind::Sleep if age < SLEEP_SPREAD_X => (SLEEP_DUST, 1.0 - age / SLEEP_SPREAD_X),
+            _ => return,
+        };
+        let n = (rate * amount * dt).round() as usize;
+        let n = n.min(MAX_PARTICLES.saturating_sub(self.particles.len()));
+        for _ in 0..n {
+            let x = area.x as f32 + front * area.w as f32;
+            let y = area.y as f32 + self.rng.next() * area.h as f32;
+            let (vel, gravity, color, life) = match kind {
+                WaveKind::Wake => (
+                    (
+                        self.rng.range((-60.0, 60.0)) * unit,
+                        self.rng.range((-320.0, -140.0)) * unit,
+                    ),
+                    500.0 * unit,
+                    self.rng.color(),
+                    self.rng.range((0.35, 0.7)),
+                ),
+                WaveKind::Sleep => (
+                    (
+                        self.rng.range((-15.0, 15.0)) * unit,
+                        self.rng.range((10.0, 60.0)) * unit,
+                    ),
+                    180.0 * unit,
+                    DUST,
+                    self.rng.range((0.6, 1.1)),
+                ),
+            };
+            self.particles.push(Particle {
+                body: Body {
+                    pos: (x, y),
+                    vel,
+                    gravity,
+                },
+                t: Timer::new(life),
+                size: (2.0 * unit).max(1.0),
+                color,
+            });
+        }
+    }
+
     fn burst(&mut self, b: &Burst, amount: f32, center: (f32, f32), unit: f32) {
         let n = (b.count * amount).round() as usize;
         let n = n.min(MAX_PARTICLES.saturating_sub(self.particles.len()));
@@ -503,6 +675,13 @@ impl Effects {
             f.t.age += dt;
             if !f.t.alive() {
                 self.flash = None;
+            }
+        }
+        self.wave_particles(dt);
+        if let Some(w) = &mut self.wave {
+            w.t.age += dt;
+            if !w.t.alive() {
+                self.wave = None;
             }
         }
     }
@@ -625,6 +804,32 @@ impl Canvas for Shifted<'_> {
     }
 }
 
+/// Zeichenfläche, auf der die Schrift der Welle folgt (`Effects::lift`); Flächen bleiben stehen.
+pub struct Wavy<'a> {
+    pub inner: &'a mut dyn Canvas,
+    pub fx: &'a Effects,
+}
+
+impl Canvas for Wavy<'_> {
+    fn clear(&mut self, color: Rgb) {
+        self.inner.clear(color);
+    }
+
+    fn fill(&mut self, clip: Rect, x: usize, y: usize, w: usize, h: usize, color: Rgb) {
+        self.inner.fill(clip, x, y, w, h, color);
+    }
+
+    fn tint(&mut self, r: Rect, color: Rgb, alpha: u8) {
+        self.inner.tint(r, color, alpha);
+    }
+
+    fn glyph(&mut self, clip: Rect, font: &mut FontAtlas, c: char, x: usize, y: usize, color: Rgb) {
+        let y = y.saturating_add_signed(self.fx.lift(x, y));
+        let clip = self.fx.wave_clip(clip);
+        self.inner.glyph(clip, font, c, x, y, color);
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -700,6 +905,63 @@ mod tests {
         let bg = Rgb::hex(0);
         assert!(fx.flash(PaneId(1), bg).is_some_and(|c| c != bg));
         assert!(fx.flash(PaneId(2), bg).is_none());
+    }
+
+    const AREA: Rect = Rect {
+        x: 0,
+        y: 0,
+        w: 800,
+        h: 600,
+    };
+
+    fn age(fx: &mut Effects, secs: f32) {
+        fx.wave.as_mut().unwrap().t.age = secs;
+    }
+
+    #[test]
+    fn wake_wave_hops_left_to_right() {
+        let mut fx = Effects::default();
+        fx.wave(&all_on(), WaveKind::Wake, AREA, 16);
+        assert!(fx.active() && fx.waving());
+        // Am Anfang springt die linke obere Ecke hoch, der rechte Rand noch nicht
+        age(&mut fx, WAKE_HOP / 2.0);
+        assert_eq!(fx.lift(0, 0), -(WAKE_HEIGHT * 16.0).round() as isize);
+        assert_eq!(fx.lift(790, 0), 0);
+        // Später ist die Welle rechts angekommen, links ist wieder Ruhe
+        age(&mut fx, WAKE_SPREAD_X + WAKE_HOP / 2.0);
+        assert!(fx.lift(800, 0) < 0);
+        assert_eq!(fx.lift(0, 0), 0);
+    }
+
+    #[test]
+    fn sleep_wave_sags_then_settles() {
+        let mut fx = Effects::default();
+        fx.wave(&all_on(), WaveKind::Sleep, AREA, 16);
+        // Rechts zuerst: sackt nach unten (positiv)
+        age(&mut fx, 0.15);
+        assert!(fx.lift(800, 300) > 0);
+        assert_eq!(fx.lift(0, 300), 0);
+        // Federt zurück über die Ruhelage nach oben
+        age(&mut fx, 0.5);
+        assert!(fx.lift(800, 300) < 0);
+    }
+
+    #[test]
+    fn waves_run_out_with_sparks() {
+        for kind in [WaveKind::Wake, WaveKind::Sleep] {
+            let mut fx = Effects::default();
+            fx.wave(&all_on(), kind, AREA, 16);
+            let mut now = fx.last;
+            let mut sparked = false;
+            for _ in 0..300 {
+                now += FRAME;
+                fx.tick(now);
+                sparked |= !fx.particles.is_empty();
+            }
+            assert!(sparked, "{kind:?}: keine Funken");
+            assert!(!fx.active(), "{kind:?}: läuft noch");
+            assert_eq!(fx.lift(400, 300), 0);
+        }
     }
 
     #[test]

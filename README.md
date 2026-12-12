@@ -4,17 +4,20 @@
 
 iTerm2-inspired terminal emulator for Linux (X11 and Wayland) and macOS, written in Rust: tabs, split panes, iTerm2 color schemes and GPU rendering – fully keyboard-driven. The terminal core (VT100/xterm) is provided by [`alacritty_terminal`](https://github.com/alacritty/alacritty).
 
-![rterm2 with three split panes (vim, bash, cmatrix), two tabs and the color scheme picker open](docs/screenshot.png)
+![rterm2 with three split panes (vim, bash, cmatrix), two tabs and the prefpane open](docs/screenshot.png)
 
 ## Features
 
 - **Windows, tabs and split panes** via keyboard shortcuts, modeled after iTerm2
 - **Keyboard pane navigation** (Ctrl+Shift+H/J/K/L), pane zoom, resizable dividers
-- **Color schemes:** 12 built-in, any `.itermcolors` file, picker with live preview (Ctrl+Shift+P)
+- **Prefpane** (Ctrl+Shift+P) with live preview: color scheme, mouse pointer and text cursor
+- **Color schemes:** 12 built-in, any `.itermcolors` file
+- **Retro mouse pointers:** C64, MS-DOS, Amiga Workbench 1.3/3.1, Atari ST, Classic Mac OS, OS/2 Warp
+- **Text cursors:** block, beam, underline or retro (C64, MS-DOS, AmigaShell, Atari ST, Classic Mac, Apple IIe, ZX Spectrum) – steady, blinking, smoothly pulsing or blinking at the original rate
 - **GPU rendering** with wgpu (Vulkan/OpenGL on Linux, Metal on macOS), CPU renderer as fallback
 - **Scrollback search** and a vim-style **copy mode** – select and copy text without a mouse
-- **CRT filter** (Ctrl+Shift+R): curved glass, scanlines, glow – like an old tube monitor
-- **Typing effects** (Ctrl+Shift+X) inspired by [TEXTREME](https://github.com/cis-ash/TEXTREME): screen shake, color flash, sparks, laser on Enter, deleted characters fly away
+- **CRT filter** (Ctrl+Shift+R): curved glass, scanlines, glow – like an old tube monitor, switched on and off like an old TV
+- **Typing effects** (Ctrl+Shift+X) inspired by [TEXTREME](https://github.com/cis-ash/TEXTREME): screen shake, color flash, sparks, laser on Enter, deleted characters fly away – switching on sends a stadium wave through the text
 - **Clickable links** like in iTerm2: URLs, file paths and OSC 8 hyperlinks – Ctrl+click or from copy mode
 - **Markdown viewer `mdv`:** Ctrl+click on a `.md` file shows it rendered in a new pane – or run `mdv README.md` in any terminal
 - **OSC 52 clipboard:** copying in tmux, vim or over SSH lands in the local clipboard (Linux and macOS)
@@ -126,7 +129,7 @@ size = 14.0
 | Zoom pane / restore | Ctrl+Shift+Enter | ⇧⌘↩ |
 | Scroll back | Shift+PageUp/PageDown, mouse wheel | |
 | Copy / paste | Ctrl+Shift+C / Ctrl+Shift+V | ⌘C / ⌘V |
-| Choose color scheme | Ctrl+Shift+P | |
+| Prefpane: color scheme, mouse pointer, text cursor | Ctrl+Shift+P | ⌘, |
 | CRT filter on / off | Ctrl+Shift+R | |
 | Typing effects on / off | Ctrl+Shift+X | |
 | Search scrollback | Ctrl+Shift+F | ⌘F |
@@ -175,17 +178,28 @@ Actions: `new_window`, `new_tab`, `next_tab`, `prev_tab`, `select_tab_1` … `se
 
 To see how rterm2 interprets a key: `RUST_LOG=rterm2=debug rterm2`.
 
+## Prefpane
+
+**Ctrl+Shift+P** opens the prefpane – fully keyboard-driven, every change is applied **live** right away. It has three tabs:
+
+| Tab | What | Saved as |
+|---|---|---|
+| **Farbschema** | color scheme, with color swatches | `theme = "…"` |
+| **Mauszeiger** | [mouse pointer](#mouse-pointers), with a preview of each pointer | `pointer = "…"` |
+| **Textcursor** | [text cursor](#text-cursor), with a sample prompt | `cursor_style = "…"`, `cursor_blink = "…"` |
+
+- **Tab** / **Shift+Tab** (or →/←): next / previous tab
+- ↑/↓ (or Ctrl+J/K, Ctrl+N/P), PageUp/PageDown, Home/End: select
+- color schemes: type to filter (fuzzy: "tn" finds "Tokyo Night"), Backspace deletes
+- text cursor: **Space** cycles the blinking (shown top right): like the original → steady → blinking → pulsing. Choosing another cursor resets it to "like the original".
+- **Enter** keeps everything and saves the changes to `config.toml` (comments and everything else are preserved)
+- **Esc** reverts all tabs to how they were when the prefpane was opened
+
+The marker ● shows the current setting when the prefpane was opened.
+
 ## Color schemes
 
-**Ctrl+Shift+P** opens the scheme picker – fully keyboard-driven:
-
-- ↑/↓ (or Ctrl+J/K, Ctrl+N/P), PageUp/PageDown, Home/End: select – the scheme is applied **live** right away
-- type to filter (fuzzy: "tn" finds "Tokyo Night"), Backspace deletes
-- **Enter** applies it and saves `theme = "…"` to `config.toml` (comments and everything else are preserved)
-- **Esc** returns to the previous scheme
-- **Tab** / **Shift+Tab** (or ←/→) switches between the tabs **color scheme**, **mouse pointer** and **text cursor** – all applied live; **Enter** saves every change to `config.toml`, **Esc** reverts all of them
-  - mouse pointer: C64, MS-DOS, Amiga Workbench 1.3/3.1, Atari ST, Classic Mac OS, OS/2 Warp or System, each with a preview (`pointer = "…"`)
-  - text cursor: block, beam, underline or a retro cursor (C64, MS-DOS, AmigaShell, Atari ST, Classic Mac, Apple IIe, ZX Spectrum); **Space** cycles blinking: like the original (each retro cursor in its original rate), steady, blinking or smoothly pulsing (`cursor_style`, `cursor_blink`); typing keeps the cursor visible, programs like vim can still switch the shape
+Choose one in the [prefpane](#prefpane) (Ctrl+Shift+P) or set `theme = "…"` in `config.toml`.
 
 Built in: iTerm2 Default, iTerm2 Light, Solarized Dark/Light, Dracula, Gruvbox Dark, Nord, One Dark, Tokyo Night, Catppuccin Mocha, and for the CRT filter the monochrome Green Phosphor and Amber Phosphor.
 
@@ -199,9 +213,58 @@ cp /tmp/itcs/schemes/*.itermcolors ~/.config/rterm2/themes/
 
 Supported entries: Ansi 0–15, Foreground, Background, Cursor, Cursor Text, Selection, Selected Text.
 
+## Mouse pointers
+
+rterm2 replaces the mouse pointer with one of classic systems – drawn pixel by pixel from the originals, with a hand for links and an I-beam over text where the original had them. Choose one in the [prefpane](#prefpane) or in `config.toml`:
+
+```toml
+pointer = "c64"   # "c64", "dos", "amiga", "amiga3", "atari", "mac", "os2" or "system"
+```
+
+![The retro mouse pointers: arrow, I-beam and hand for each system](docs/pointers.png)
+
+| `pointer` | System | Notes |
+|---|---|---|
+| `c64` (default) | Commodore 64 | black and C64 light blue: arrow, I-beam, hand |
+| `dos` | MS-DOS | the block of DOS text mode, one cell in size: over text the cell under the mouse is shown inverted and jumps from character to character and line to line |
+| `amiga` | Amiga Workbench 1.3 | the red Kickstart 1.3 pointer, everywhere |
+| `amiga3` | Amiga Workbench 2.x/3.x | the same pointer in black, white and grey |
+| `atari` | Atari ST | GEM mouse forms: arrow, I-beam, pointing hand |
+| `mac` | Classic Mac OS | QuickDraw arrow and I-beam, HyperCard hand |
+| `os2` | OS/2 Warp | white arrow and I-beam |
+| `system` | – | the normal pointers of the desktop |
+
+C64 and Amiga use coarse pixels like their low-resolution originals; Atari ST, Mac and OS/2 use fine ones. Black I-beams get a thin white outline so they stay visible on dark backgrounds (the originals inverted the screen). Window edges and dividers always show the system's resize pointers.
+
+## Text cursor
+
+The text cursor comes in the basic shapes or in the style of classic systems – each retro cursor blinks at the rate of its original. Choose it in the [prefpane](#prefpane) or in `config.toml`:
+
+```toml
+cursor_style = "block"  # "block", "beam", "underline", "c64", "dos", "amiga", "atari", "mac", "apple2", "spectrum"
+cursor_blink = "auto"   # "auto" (like the original), "off", "blink" or "fade"
+```
+
+![All text cursors, blinking at their original rates](docs/text-cursors.gif)
+
+| `cursor_style` | Looks like | Blinks (`auto`) |
+|---|---|---|
+| `block` (default), `beam`, `underline` | block, bar `\|`, underline `_` in the scheme's cursor color | steady |
+| `c64` | inverse block in the text color | every 333 ms |
+| `dos` | thick underline (VGA text mode) | every 229 ms |
+| `amiga` | orange block of the AmigaShell 1.3 | steady |
+| `atari` | inverse block (TOS/VT52) | every 400 ms |
+| `mac` | thin 1-pixel caret | every 533 ms |
+| `apple2` | Apple IIe checkerboard | every 266 ms |
+| `spectrum` | flashing inverse "L" on an empty cell, otherwise the character flashes | every 320 ms |
+
+`cursor_blink`: `auto` (default) blinks like the original – the basic shapes and the AmigaShell cursor stay steady; `off` never blinks; `blink` blinks on/off (retro cursors at their original rate, otherwise every 530 ms like iTerm2); `fade` pulses smoothly. While typing the cursor stays visible; it only blinks in the active pane of the focused window. Programs like vim or zsh in vi mode can still switch the shape (e.g. a bar in insert mode) – then the basic shape they ask for is drawn.
+
 ## CRT filter
 
 **Ctrl+Shift+R** turns the window into an old tube monitor: curved glass, scanlines, a soft glow around bright text, color fringes towards the edges and darker corners. Mouse clicks still hit the cell you see under the pointer. It goes well with the built-in schemes *Green Phosphor* and *Amber Phosphor*.
+
+Switching it on and off looks like an old TV set: when switching on, a dot of light stretches into a bright line that opens up into the picture, and the white glow fades; when switching off, the picture brightens, collapses into a line and then into a dot, which slowly glows out – then the normal picture fades in from black, without a hard switch.
 
 ```toml
 [crt]
@@ -215,7 +278,7 @@ The filter needs the GPU renderer; with `renderer = "cpu"` it has no effect.
 
 ## Typing effects
 
-**Ctrl+Shift+X** makes typing feel meaty, like the editor [TEXTREME](https://github.com/cis-ash/TEXTREME): the content shakes, the pane background flashes, sparks fly from the cursor (explosion for `.`, streaks for `-`, fountain for `!`, ring for `?`, confetti on paste), Enter fires an orange laser across the line and Backspace flings the deleted character away. Purely visual – nothing different is sent to the program. Works with the GPU and the CPU renderer, also combined with the CRT filter.
+**Ctrl+Shift+X** makes typing feel meaty, like the editor [TEXTREME](https://github.com/cis-ash/TEXTREME): the content shakes, the pane background flashes, sparks fly from the cursor (explosion for `.`, streaks for `-`, fountain for `!`, ring for `?`, confetti on paste), Enter fires an orange laser across the line and Backspace flings the deleted character away. Switching on sends a stadium wave through all characters of the window – each one jumps up in turn while sparks spray along the wave front; switching off lets the characters sag, bounce back once and settle while a little grey dust falls. Purely visual – nothing different is sent to the program. Works with the GPU and the CPU renderer, also combined with the CRT filter.
 
 ```toml
 [effects]
@@ -251,6 +314,7 @@ Each tab shows the program currently running in the foreground of its active pan
 - **Links:** Ctrl+click opens URLs and files (see [Links](#links)).
 - **Dividers** between panes can be dragged with the mouse.
 - **Mouse wheel** in `less`/`man` (alternate screen without mouse mode) scrolls the content instead of the scrollback.
+- **Pointer:** retro pointers of classic systems, see [Mouse pointers](#mouse-pointers).
 
 ## Links
 
@@ -311,8 +375,8 @@ Files in `src/` unless noted otherwise.
 | `layout.rs` | split tree, layout into rectangles, neighbor lookup – unit-tested |
 | `pane.rs` | PTY + `Term` + event proxy (one pane = one terminal) |
 | `gpu.rs` + `shader.wgsl` | GPU renderer: glyph atlas, instances, one draw call |
-| `crt.rs` + `crt.wgsl` | CRT filter: post-processing pass, curvature for the mouse – unit-tested |
-| `effects.rs` | typing effects: shake, flash, particles, flying letters – unit-tested |
+| `crt.rs` + `crt.wgsl` | CRT filter: post-processing pass, curvature for the mouse, tube on/off animation – unit-tested |
+| `effects.rs` | typing effects: shake, flash, particles, flying letters, stadium wave on toggle – unit-tested |
 | `quad.rs` | clipping, atlas packer, sRGB – unit-tested |
 | `renderer.rs` | `Canvas` interface, CPU framebuffer, terminal drawing |
 | `font.rs` | font loading, cell size, glyph cache |
@@ -322,10 +386,11 @@ Files in `src/` unless noted otherwise.
 | `mouse.rs` | pixel → cell, mouse escape sequences (SGR/X10), paste preparation |
 | `input.rs` | winit key → name/modifiers, keys → escape sequences, Option key on macOS |
 | `theme.rs` | color schemes, built-in schemes, scheme library, `.itermcolors` import, 256-color palette |
-| `picker.rs` | state of the picker (tabs, filter, cursor) – unit-tested |
-| `overlay.rs` | draws the picker (color schemes, mouse pointers) |
+| `picker.rs` | state of the prefpane (tabs, filter, selection) – unit-tested |
+| `overlay.rs` | draws the prefpane (color schemes, mouse pointers, text cursors) |
 | `pointer.rs` | retro mouse pointers (C64, MS-DOS, Amiga, Atari ST, Mac, OS/2) as ASCII art |
-| `cursor.rs` | blinking of the text cursor (on/off, smooth pulse) – unit-tested |
+| `docs/previews.py` | generates `docs/pointers.png` and `docs/text-cursors.gif` from the pointer drawings (`pip install pillow`) |
+| `cursor.rs` | blinking of the text cursor (original rates, on/off, smooth pulse) – unit-tested |
 | `persist.rs` | writes `theme = …` back to config.toml – unit-tested |
 | `config.rs` | TOML configuration |
 | `markdown.rs` | open `.md` links in mdv: find `mdv`, viewer command – unit-tested |

@@ -237,7 +237,7 @@ fn draw_pointers(
         let label = format!("{mark}{}", style.label());
         renderer::draw_text(frame, inner, font, &label, inner.x, ry + 3, fg);
 
-        // Vorschau rechtsbündig: Zeiger nebeneinander, bei DOS dazu die invertierte Zelle
+        // Vorschau rechtsbündig: Zeiger nebeneinander, bei DOS der Block als invertierte Zelle
         let sprites = pointer::preview(style);
         let scale = sprites
             .iter()

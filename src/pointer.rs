@@ -2,15 +2,16 @@
 //! Leerzeichen = durchsichtig; die Farben je Zeichen legt die Palette fest).
 //!
 //! - `c64`: Pfeil, Textcursor und Hand in Schwarz und C64-Hellblau
-//! - `dos`: Pfeil des MS-Maustreibers (INT 33h); über Text wie im Textmodus kein Zeiger,
-//!   sondern die Zelle unter der Maus invertiert – springt Zelle für Zelle (`App::redraw`)
+//! - `dos`: der Block-Zeiger des DOS-Textmodus, eine Zelle groß: über Text kein Zeiger, sondern
+//!   die Zelle unter der Maus invertiert – springt Zelle für Zelle (`App::redraw`); außerhalb
+//!   (Tab-Leiste, Rand) ein durchscheinender Block in Zellgröße
 //! - `amiga`: der Zeiger der Workbench 1.3 (Rot, Schwarz, Pfirsich) – auch über Text und Links
 //! - `amiga3`: derselbe Umriss in den Graustufen der Workbench 2.x/3.x
 //! - `atari`: GEM-Mausformen des Atari ST (ARROW, TEXT_CRSR, POINT_HAND), 1 Bit
 //! - `mac`: Classic Mac OS (QuickDraw-Pfeil und I-Beam, HyperCard-Hand), 1 Bit
 //! - `os2`: OS/2 Warp (weißer Pfeil, I-Beam; über Links der Pfeil)
 //!
-//! Systeme mit niedriger Auflösung (C64, DOS, Amiga) bekommen grobe Pixel (2×),
+//! Systeme mit niedriger Auflösung (C64, Amiga) bekommen grobe Pixel (2×),
 //! die hochauflösenden (Atari ST mono, Mac, OS/2) feine (1×) – jeweils mal Skalierung.
 
 use winit::event_loop::ActiveEventLoop;
@@ -110,9 +111,9 @@ const C64_HAND: Art = Art {
     halo: None,
 };
 
-// ─── MS-DOS, Atari ST, Mac: derselbe klassische Pfeil ───────────────────────
+// ─── Atari ST, Mac: der klassische Pfeil ────────────────────────────────────
 
-/// Standard-Grafikzeiger des MS-Maustreibers (Bildschirm- und Cursormaske von INT 33h);
+/// Klassischer Pfeil (wie der Grafikzeiger des MS-Maustreibers, INT 33h);
 /// `X` = Maske (Rand), `.` = Zeiger
 const CLASSIC_ARROW: &[&str] = &[
     "XX",
@@ -133,12 +134,9 @@ const CLASSIC_ARROW: &[&str] = &[
     "      XX",
 ];
 
-const DOS_ARROW: Art = Art {
-    rows: CLASSIC_ARROW,
-    palette: &[(b'X', BLACK), (b'.', WHITE)],
-    hotspot: (0, 0),
-    halo: None,
-};
+/// Block-Zeiger von `dos` außerhalb des Textes: Hellgrau des Textmodus, durchscheinend
+/// (über Text wird stattdessen die Zelle invertiert gezeichnet)
+const DOS_BLOCK: [u8; 4] = [0xaa, 0xaa, 0xaa, 0xb0];
 
 /// GEM: schwarzer Pfeil mit weißer Maske
 const ATARI_ARROW: Art = Art {
@@ -351,31 +349,26 @@ const AMIGA3_ARROW: Art = Art {
     halo: None,
 };
 
-/// Zeiger eines Stils (Pfeil, Text, Link) und Größe eines Originalpixels (bei Skalierung 1).
+/// Gezeichnete Zeiger eines Stils (Pfeil, Text, Link) und Größe eines Originalpixels
+/// (bei Skalierung 1).
 struct Set {
     arrow: &'static Art,
     text: &'static Art,
     hand: &'static Art,
     pixel: f64,
-    /// `dos`: über Text die Zelle invertieren statt eines Zeigers
-    cell: bool,
 }
 
+/// `None` bei `system` und `dos` (Block in Zellgröße statt gezeichneter Zeiger).
 fn set(style: PointerStyle) -> Option<Set> {
     let s = |arrow, text, hand, pixel| Set {
         arrow,
         text,
         hand,
         pixel,
-        cell: false,
     };
     Some(match style {
-        PointerStyle::System => return None,
+        PointerStyle::System | PointerStyle::Dos => return None,
         PointerStyle::C64 => s(&C64_ARROW, &C64_TEXT, &C64_HAND, 2.0),
-        PointerStyle::Dos => Set {
-            cell: true,
-            ..s(&DOS_ARROW, &DOS_ARROW, &DOS_ARROW, 2.0)
-        },
         PointerStyle::Amiga => s(&AMIGA_ARROW, &AMIGA_ARROW, &AMIGA_ARROW, 2.0),
         PointerStyle::Amiga3 => s(&AMIGA3_ARROW, &AMIGA3_ARROW, &AMIGA3_ARROW, 2.0),
         PointerStyle::Atari => s(&ATARI_ARROW, &ATARI_TEXT, &ATARI_HAND, 1.0),
@@ -394,8 +387,23 @@ pub struct Pointers {
 }
 
 impl Pointers {
+    /// `cell`: Zellgröße der Schrift in Pixeln (Block von `dos`).
     /// `None` bei `pointer = "system"` oder wenn ein Zeiger nicht erzeugt werden kann.
-    pub fn new(event_loop: &ActiveEventLoop, style: PointerStyle, scale: f64) -> Option<Self> {
+    pub fn new(
+        event_loop: &ActiveEventLoop,
+        style: PointerStyle,
+        scale: f64,
+        cell: (usize, usize),
+    ) -> Option<Self> {
+        if style == PointerStyle::Dos {
+            let block = create(event_loop, block(cell))?;
+            return Some(Self {
+                arrow: block.clone(),
+                text: block.clone(),
+                hand: block,
+                cell: true,
+            });
+        }
         let set = set(style)?;
         let px = ((set.pixel * scale).round() as usize).max(1);
         let make = |art: &Art| create(event_loop, rasterize(art, px));
@@ -403,7 +411,7 @@ impl Pointers {
             arrow: make(set.arrow)?,
             text: make(set.text)?,
             hand: make(set.hand)?,
-            cell: set.cell,
+            cell: false,
         })
     }
 
@@ -425,7 +433,8 @@ pub struct Sprite {
     pub pixels: Vec<(usize, usize, [u8; 4])>,
 }
 
-/// Die verschiedenen Zeiger eines Stils für die Vorschau (bei `system` keine).
+/// Die verschiedenen Zeiger eines Stils für die Vorschau (bei `system` und `dos` keine –
+/// den DOS-Block zeichnet die Vorschau als invertierte Zelle).
 pub fn preview(style: PointerStyle) -> Vec<Sprite> {
     let Some(set) = set(style) else {
         return Vec::new();
@@ -482,6 +491,17 @@ struct Image {
     h: usize,
     hotspot: (usize, usize),
     rgba: Vec<u8>,
+}
+
+/// Block in Zellgröße, Hotspot in der Mitte
+fn block((w, h): (usize, usize)) -> Image {
+    let (w, h) = (w.max(1), h.max(1));
+    Image {
+        w,
+        h,
+        hotspot: (w / 2, h / 2),
+        rgba: DOS_BLOCK.repeat(w * h),
+    }
 }
 
 fn rasterize(art: &Art, px: usize) -> Image {

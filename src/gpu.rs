@@ -248,7 +248,7 @@ impl CrtPass {
         });
         let uniforms = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("crt"),
-            size: 32,
+            size: 48,
             usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
@@ -362,8 +362,12 @@ impl CrtPass {
                 p.scanlines,
                 p.glow,
                 p.period,
+                p.tube.amount,
                 0.0,
-                0.0,
+                p.tube.width,
+                p.tube.height,
+                p.tube.bright,
+                p.tube.level,
             ]),
         );
     }
