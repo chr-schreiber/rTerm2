@@ -25,6 +25,7 @@ iTerm2-inspired terminal emulator for Linux (X11 and Wayland) and macOS, written
 - **Custom keybindings** in `config.toml`
 - **Tab titles** show the program running in the active pane (`zsh`, `nvim`, `htop` …)
 - Mouse is optional: selection, PRIMARY selection, mouse reporting for mc/htop/vim, draggable dividers
+- … and if you know the right code, the prefpane hides a little game from an old tracker
 
 ## Debian package
 
@@ -410,6 +411,7 @@ Files in `src/` unless noted otherwise.
 | `theme.rs` | color schemes, built-in schemes, scheme library, `.itermcolors` import, 256-color palette |
 | `picker.rs` | state of the prefpane (tabs, filter, selection) – unit-tested |
 | `screensaver.rs` | screensaver: melt, Matrix, starfield – unit-tested |
+| `nibbles.rs` + `nibbles/stages.rs` | a hidden game, levels and logo from Fasttracker II – unit-tested |
 | `overlay.rs` | draws the prefpane (color schemes, mouse pointers, text cursors) |
 | `pointer.rs` | retro mouse pointers (C64, MS-DOS, Amiga, Atari ST, Mac, OS/2) as ASCII art |
 | `docs/previews.py` | generates `docs/pointers.png` and `docs/text-cursors.gif` from the pointer drawings (`pip install pillow`) |
@@ -427,7 +429,8 @@ Files in `src/` unless noted otherwise.
 - **[alacritty](https://github.com/alacritty/alacritty)** – rterm2 uses `alacritty_terminal` (Apache-2.0) for escape sequences, grid, scrollback, selection, vi mode and search.
 - **[iTerm2](https://github.com/gnachman/iTerm2)** – the model for interaction, keyboard shortcuts, the `.itermcolors` format and foreground program detection. No code was copied.
 - The built-in color schemes (Solarized, Dracula, Gruvbox, Nord, One Dark, Tokyo Night, Catppuccin) are the work of their respective authors.
+- **Fasttracker II** by Triton (Fredrik Huss and Magnus Högdahl) – Nibbles, its rules, levels, logo, highscore table and cheat codes are theirs. The 30 levels and the logo were taken pixel by pixel from **[ft2-clone](https://github.com/8bitbubsy/ft2-clone)** by Olav Sørensen (8bitbubsy), whose `ft2_nibbles.c` also served as the reference for the game logic. ft2-clone is BSD-3-Clause licensed, see [LICENSE.ft2-clone](LICENSE.ft2-clone).
 
 ## License
 
-See [LICENSE](LICENSE).
+See [LICENSE](LICENSE); the Nibbles levels and logo in `src/nibbles/stages.rs` are under [LICENSE.ft2-clone](LICENSE.ft2-clone).

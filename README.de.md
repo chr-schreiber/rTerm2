@@ -25,6 +25,7 @@ Terminal-Emulator für Linux (X11 und Wayland) und macOS in Rust, inspiriert von
 - **Eigene Tastenkürzel** in der `config.toml`
 - **Tab-Titel** zeigen das laufende Programm der aktiven Pane (`zsh`, `nvim`, `htop` …)
 - Maus optional: markieren, PRIMARY-Auswahl, Mausmodus für mc/htop/vim, Trennlinien ziehen
+- … und wer den richtigen Code kennt, findet im Prefpane ein kleines Spiel aus einem alten Tracker
 
 ## Debian-Paket
 
@@ -410,6 +411,7 @@ Dateien in `src/`, sofern nicht anders angegeben.
 | `theme.rs` | Farbschema, eingebaute Schemas, Schema-Bibliothek, `.itermcolors`-Import, 256-Farben-Palette |
 | `picker.rs` | Zustand des Prefpanes (Reiter, Filter, Auswahl) – unit-getestet |
 | `screensaver.rs` | Bildschirmschoner: Zerfall, Matrix, Sternenfeld – unit-getestet |
+| `nibbles.rs` + `nibbles/stages.rs` | ein verstecktes Spiel, Level und Logo aus Fasttracker II – unit-getestet |
 | `overlay.rs` | Zeichnet das Prefpane (Farbschemas, Mauszeiger, Textcursor) |
 | `pointer.rs` | Retro-Mauszeiger (C64, MS-DOS, Amiga, Atari ST, Mac, OS/2) als ASCII-Art |
 | `docs/previews.py` | erzeugt `docs/pointers.png` und `docs/text-cursors.gif` aus den Zeiger-Zeichnungen (`pip install pillow`) |
@@ -427,7 +429,8 @@ Dateien in `src/`, sofern nicht anders angegeben.
 - **[alacritty](https://github.com/alacritty/alacritty)** – rterm2 nutzt `alacritty_terminal` (Apache-2.0) für Escape-Sequenzen, Grid, Scrollback, Markierung, vi-Modus und Suche.
 - **[iTerm2](https://github.com/gnachman/iTerm2)** – Vorbild für Bedienung, Tastenkürzel, das `.itermcolors`-Format und die Erkennung des laufenden Programms. Es wurde kein Code übernommen.
 - Die eingebauten Farbschemas (Solarized, Dracula, Gruvbox, Nord, One Dark, Tokyo Night, Catppuccin) stammen von ihren jeweiligen Autoren.
+- **Fasttracker II** von Triton (Fredrik Huss und Magnus Högdahl) – Nibbles mit Regeln, Leveln, Logo, Highscore-Tabelle und Cheats stammt von ihnen. Die 30 Level und das Logo sind Pixel für Pixel aus **[ft2-clone](https://github.com/8bitbubsy/ft2-clone)** von Olav Sørensen (8bitbubsy) übernommen, dessen `ft2_nibbles.c` auch die Vorlage für die Spiellogik war. ft2-clone steht unter der BSD-3-Clause-Lizenz, siehe [LICENSE.ft2-clone](LICENSE.ft2-clone).
 
 ## Lizenz
 
-Siehe [LICENSE](LICENSE).
+Siehe [LICENSE](LICENSE); die Nibbles-Level und das Logo in `src/nibbles/stages.rs` stehen unter [LICENSE.ft2-clone](LICENSE.ft2-clone).

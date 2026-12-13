@@ -14,6 +14,7 @@ mod layout;
 mod links;
 mod markdown;
 mod mouse;
+mod nibbles;
 mod overlay;
 mod pane;
 mod persist;

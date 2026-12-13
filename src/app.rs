@@ -28,10 +28,11 @@ use crate::font::FontAtlas;
 use crate::gpu::{GpuContext, GpuRenderer};
 use crate::input;
 use crate::keymap::{Action, Keymap};
-use crate::layout::{Divider, SplitDir};
+use crate::layout::{Direction, Divider, SplitDir, DIVIDER};
 use crate::links::{self, Link};
 use crate::markdown;
 use crate::mouse;
+use crate::nibbles::{self, Konami, Nibbles};
 use crate::overlay;
 use crate::pane::{self, Pane, PaneId};
 use crate::persist;
@@ -104,6 +105,8 @@ struct Scene<'a> {
     cursor_alpha: u8,
     /// Laufender Bildschirmschoner – liegt über allem
     saver: Option<&'a Screensaver>,
+    /// Verstecktes Nibbles (Konami-Code in Ctrl+Shift+P): Streifen oben, hat es den Fokus?
+    nibbles: Option<(&'a Nibbles, Rect, bool)>,
 }
 
 /// Was der Copy-Mode zum Zeichnen braucht.
@@ -210,6 +213,16 @@ fn paint(canvas: &mut dyn Canvas, font: &mut FontAtlas, s: &Scene) {
         paint_panes(shaken, font, s);
     }
     s.fx.draw(shaken, s.area, font, s.theme.background);
+
+    // Nibbles wie eine Pane über allen anderen, mit Trennlinie darunter
+    if let Some((n, rect, focused)) = s.nibbles {
+        n.draw(canvas, font, s.theme, rect);
+        if !focused && INACTIVE_DIM > 0 {
+            canvas.tint(rect, s.theme.background, INACTIVE_DIM);
+        }
+        let divider = s.theme.background.blend(s.theme.foreground, 90);
+        canvas.fill(s.full, rect.x, rect.y + rect.h, rect.w, DIVIDER, divider);
+    }
 
     if let Some(c) = &s.copy {
         if let Some((_, rect)) = s.panes.iter().find(|(id, _)| *id == c.pane) {
@@ -321,7 +334,9 @@ fn melt_pieces(
 }
 
 fn paint_panes(canvas: &mut dyn Canvas, font: &mut FontAtlas, s: &Scene) {
-    let multiple = s.panes.len() > 1;
+    // Mit Nibbles gibt es immer mehr als eine Pane; hat es den Fokus, ist keine Pane aktiv
+    let multiple = s.panes.len() > 1 || s.nibbles.is_some();
+    let nibbles_focused = s.nibbles.is_some_and(|(_, _, f)| f);
     for (id, rect) in s.panes {
         let Some(pane) = s.tab.panes.get(id) else {
             continue;
@@ -329,7 +344,7 @@ fn paint_panes(canvas: &mut dyn Canvas, font: &mut FontAtlas, s: &Scene) {
         if let Some(bg) = s.fx.flash(*id, s.theme.background) {
             canvas.fill(*rect, rect.x, rect.y, rect.w, rect.h, bg);
         }
-        let focused = *id == s.tab.focused;
+        let focused = *id == s.tab.focused && !nibbles_focused;
         let mouse = s
             .mouse_cell
             .filter(|(p, _, _)| p == id)
@@ -451,6 +466,10 @@ struct WindowState {
     saver: Option<Screensaver>,
     /// Mausposition beim ersten Ereignis nach dessen Start – erst eine deutliche Bewegung weckt
     saver_anchor: Option<(f64, f64)>,
+    /// Nibbles läuft in diesem Fenster (Streifen oben, über allen Tabs)
+    nibbles: Option<Nibbles>,
+    /// Tastatur geht an Nibbles statt an die fokussierte Pane
+    nibbles_focused: bool,
 }
 
 /// Was die Maus gerade tut.
@@ -590,8 +609,47 @@ impl WindowState {
         })
     }
 
-    /// Bereich unter Titel- bzw. Tab-Leiste, in dem die Panes liegen.
+    /// Bereich unter Titel- bzw. Tab-Leiste, in dem die Panes liegen – ohne Nibbles.
     fn content_area(&self) -> Rect {
+        let body = self.body_area();
+        match self.nibbles_rect() {
+            Some(n) => {
+                let top = n.h + DIVIDER;
+                Rect {
+                    y: body.y + top,
+                    h: body.h.saturating_sub(top),
+                    ..body
+                }
+            }
+            None => body,
+        }
+    }
+
+    /// Nibbles-Streifen oben über den Panes: so hoch wie das Spiel, aber den Panes bleiben
+    /// mindestens vier Zeilen.
+    fn nibbles_rect(&self) -> Option<Rect> {
+        let n = self.nibbles.as_ref()?;
+        let body = self.body_area();
+        let keep = DIVIDER + 4 * self.font.cell_h;
+        let cell = (self.font.cell_w, self.font.cell_h);
+        Some(Rect {
+            h: n.height(cell, body.w).min(body.h.saturating_sub(keep)),
+            ..body
+        })
+    }
+
+    /// Nibbles bzw. die Panes bekommen die Tastatur; ein laufendes Spiel hält ohne Fokus an.
+    fn focus_nibbles(&mut self, on: bool) {
+        self.nibbles_focused = on && self.nibbles.is_some();
+        let focused = self.focused && self.nibbles_focused;
+        if let Some(n) = self.nibbles.as_mut() {
+            n.set_focused(focused);
+        }
+        self.window.request_redraw();
+    }
+
+    /// Bereich unter Titel- bzw. Tab-Leiste.
+    fn body_area(&self) -> Rect {
         let a = self.inner_area();
         match self.titlebar_rect().or_else(|| self.tabbar_rect()) {
             Some(bar) => Rect {
@@ -727,6 +785,8 @@ pub struct App {
     fx_on: bool,
     /// Letzte Tastatur- oder Mauseingabe (für den Bildschirmschoner)
     last_input: Instant,
+    /// Letzte Tasten in Ctrl+Shift+P – der Konami-Code startet Nibbles
+    konami: Konami,
 }
 
 impl App {
@@ -771,6 +831,7 @@ impl App {
             crt_on,
             fx_on,
             last_input: Instant::now(),
+            konami: Konami::new(),
         }
     }
 
@@ -856,7 +917,121 @@ impl App {
                 frame_in(d);
             }
         }
+        for st in self.windows.values_mut() {
+            let Some(n) = st.nibbles.as_mut() else {
+                continue;
+            };
+            if n.tick(now) {
+                st.window.request_redraw();
+            }
+            if let Some(d) = n.frame(now) {
+                frame_in(d);
+            }
+        }
         next
+    }
+
+    /// Nibbles in einem Fenster öffnen (Konami-Code in Ctrl+Shift+P): ein Streifen oben,
+    /// die Panes rücken nach unten. Ist es schon offen, bekommt es nur den Fokus.
+    fn start_nibbles(&mut self, wid: WindowId) {
+        let padding = self.config.padding;
+        let Some(st) = self.windows.get_mut(&wid) else {
+            return;
+        };
+        if st.nibbles.is_none() {
+            log::info!("Nibbles");
+            st.nibbles = Some(Nibbles::new(&self.config.nibbles, padding as usize));
+            st.relayout(padding);
+        }
+        st.focus_nibbles(true);
+    }
+
+    /// Nibbles schließen, die Panes bekommen den Platz und den Fokus zurück.
+    fn close_nibbles(&mut self, wid: WindowId) {
+        let padding = self.config.padding;
+        let Some(st) = self.windows.get_mut(&wid) else {
+            return;
+        };
+        st.nibbles = None;
+        st.focus_nibbles(false);
+        st.relayout(padding);
+    }
+
+    /// Tastatur und Maus für Nibbles. `true`: das Ereignis ist verbraucht.
+    /// Hat Nibbles den Fokus, gehen Tasten ans Spiel – außer Tastenkürzeln; Ctrl+Shift+J
+    /// (Fokus nach unten) wechselt zurück in die Panes, `close_pane` schließt Nibbles.
+    fn nibbles_input(&mut self, wid: WindowId, event: &WindowEvent) -> bool {
+        let Some(st) = self.windows.get_mut(&wid) else {
+            return false;
+        };
+        let Some(strip) = st.nibbles_rect() else {
+            return false;
+        };
+        let (x, y) = st.cursor_pos;
+        // Prefpane oder Copy-Mode offen: die Tasten gehören ihnen, das Spiel wartet
+        let overlay = self.picker.as_ref().is_some_and(|(p, _)| *p == wid) || st.copy.is_some();
+        if overlay {
+            if let Some(n) = st.nibbles.as_mut() {
+                n.pause();
+            }
+            st.window.request_redraw();
+            return false;
+        }
+        let flow = match event {
+            // AltGr-Zustand weiter mitführen (Arm in `window_event`)
+            WindowEvent::KeyboardInput { event, .. } if is_altgr_key(event) => return false,
+            WindowEvent::KeyboardInput { .. } | WindowEvent::Ime(_) if !st.nibbles_focused => {
+                return false
+            }
+            WindowEvent::KeyboardInput { event, .. } => {
+                if event.state != ElementState::Pressed {
+                    return true;
+                }
+                let mods = input::mods(st.modifiers, st.altgr);
+                let action = input::key_name(event).and_then(|k| self.keymap.lookup(&k, mods));
+                match action {
+                    Some(Action::Focus(Direction::Down)) => {
+                        st.focus_nibbles(false);
+                        return true;
+                    }
+                    Some(Action::ClosePane) => nibbles::Flow::Exit,
+                    Some(Action::Focus(_)) => return true,
+                    Some(_) => return false,
+                    None => {
+                        let Some(p) = nibbles_press(event, st.modifiers) else {
+                            return true;
+                        };
+                        let n = st.nibbles.as_mut().expect("nibbles_rect");
+                        n.key(&p, Instant::now())
+                    }
+                }
+            }
+            WindowEvent::Ime(_) => return true,
+            WindowEvent::MouseInput {
+                state: ElementState::Pressed,
+                ..
+            } => {
+                if strip.contains(x, y) {
+                    st.focus_nibbles(true);
+                    return true;
+                }
+                // Klick in eine Pane: die bekommt den Fokus (weiter in `mouse_button`)
+                if st.nibbles_focused && st.content_area().contains(x, y) {
+                    st.focus_nibbles(false);
+                }
+                return false;
+            }
+            WindowEvent::MouseInput { .. } | WindowEvent::MouseWheel { .. } => {
+                return strip.contains(x, y)
+            }
+            _ => return false,
+        };
+        if flow == nibbles::Flow::Exit {
+            self.close_nibbles(wid);
+        } else {
+            st.window.request_redraw();
+        }
+        true
     }
 
     /// Bildschirmschoner in allen Fenstern starten (überall derselbe).
@@ -1072,7 +1247,10 @@ impl App {
         let mut outcome = Outcome::Stay;
         let mut preview = false;
         let saver_tab = picker.tab == PickerTab::Saver;
+        // Konami-Code: alles zurücksetzen wie mit Esc, dann Nibbles
+        let konami = !event.repeat && self.konami.push(&nibbles_key(event));
         match &event.logical_key {
+            _ if konami => outcome = Outcome::Cancel,
             Key::Named(NamedKey::Tab) => picker.switch_tab(!shift),
             Key::Named(NamedKey::ArrowRight) => picker.switch_tab(true),
             Key::Named(NamedKey::ArrowLeft) => picker.switch_tab(false),
@@ -1167,6 +1345,9 @@ impl App {
                 self.set_cursor_look(look_original.0, look_original.1);
                 self.set_screensaver(saver_original.0, saver_original.1);
             }
+        }
+        if konami {
+            self.start_nibbles(wid);
         }
         if let Some(w) = self.windows.get(&wid) {
             w.window.request_redraw();
@@ -1384,6 +1565,8 @@ impl App {
             tube: None,
             saver: None,
             saver_anchor: None,
+            nibbles: None,
+            nibbles_focused: false,
         };
         st.load_pointers(event_loop, self.config.pointer);
         self.windows.insert(st.window.id(), st);
@@ -1453,6 +1636,9 @@ impl App {
                 if st.tab_mut().focus_dir(area, dir) {
                     st.update_title();
                     st.window.request_redraw();
+                } else if dir == Direction::Up && st.nibbles.is_some() {
+                    // Über der obersten Pane liegt Nibbles
+                    st.focus_nibbles(true);
                 }
             }
             Action::ResizeSplit(dir) => {
@@ -2211,6 +2397,11 @@ impl App {
             cursor_style: self.config.cursor_style,
             cursor_alpha,
             saver: st.saver.as_ref(),
+            nibbles: st
+                .nibbles
+                .as_ref()
+                .zip(st.nibbles_rect())
+                .map(|(n, rect)| (n, rect, st.nibbles_focused)),
         };
         let font = &mut st.font;
 
@@ -2274,6 +2465,50 @@ fn paste_into(pane: &Pane, text: &str) {
 }
 
 /// Welcher Tipp-Effekt zu einer Taste passt (`None`: Pfeile, Kürzel u. Ä. – kein Effekt).
+/// Taste für Nibbles und den Konami-Code: Zeichen ohne Modifikatoren, klein.
+fn nibbles_key(event: &KeyEvent) -> nibbles::Key {
+    use nibbles::Key as N;
+    use winit::platform::modifier_supplement::KeyEventExtModifierSupplement;
+    match event.key_without_modifiers() {
+        Key::Named(NamedKey::ArrowUp) => N::Up,
+        Key::Named(NamedKey::ArrowDown) => N::Down,
+        Key::Named(NamedKey::ArrowLeft) => N::Left,
+        Key::Named(NamedKey::ArrowRight) => N::Right,
+        Key::Named(NamedKey::Enter) => N::Enter,
+        Key::Named(NamedKey::Escape) => N::Escape,
+        Key::Named(NamedKey::Backspace) => N::Backspace,
+        Key::Named(NamedKey::Space) => N::Space,
+        Key::Character(s) => s
+            .chars()
+            .next()
+            .map_or(N::Other, |c| N::Char(c.to_ascii_lowercase())),
+        _ => N::Other,
+    }
+}
+
+/// Tastendruck für Nibbles; `None` für reine Modifikatortasten.
+fn nibbles_press(event: &KeyEvent, mods: ModifiersState) -> Option<nibbles::Press> {
+    if matches!(
+        event.logical_key,
+        Key::Named(
+            NamedKey::Shift
+                | NamedKey::Control
+                | NamedKey::Alt
+                | NamedKey::AltGraph
+                | NamedKey::Super
+                | NamedKey::Meta
+        )
+    ) {
+        return None;
+    }
+    Some(nibbles::Press {
+        key: nibbles_key(event),
+        text: event.text.as_ref().and_then(|t| t.chars().next()),
+        cheat: mods.shift_key() && mods.control_key() && mods.alt_key(),
+        repeat: event.repeat,
+    })
+}
+
 fn typed_input(event: &KeyEvent) -> Option<effects::Input> {
     match &event.logical_key {
         Key::Named(NamedKey::Enter) => Some(effects::Input::Enter),
@@ -2355,7 +2590,11 @@ impl ApplicationHandler<UserEvent> for App {
         let mut next = self.poll.next();
         // Bildschirmschoner nach der eingestellten Zeit ohne Tastatur- und Mauseingabe
         if let Some(timeout) = self.config.screensaver.timeout() {
-            if !self.windows.values().any(|w| w.saver.is_some()) {
+            if !self
+                .windows
+                .values()
+                .any(|w| w.saver.is_some() || w.nibbles.as_ref().is_some_and(Nibbles::busy))
+            {
                 let at = self.last_input + timeout;
                 if now >= at {
                     self.start_screensaver(self.config.screensaver.style.pick());
@@ -2389,6 +2628,9 @@ impl ApplicationHandler<UserEvent> for App {
     fn window_event(&mut self, event_loop: &ActiveEventLoop, wid: WindowId, event: WindowEvent) {
         let padding = self.config.padding;
         if self.screensaver_input(wid, &event) {
+            return;
+        }
+        if self.nibbles_input(wid, &event) {
             return;
         }
         let Some(st) = self.windows.get_mut(&wid) else {
@@ -2432,6 +2674,9 @@ impl ApplicationHandler<UserEvent> for App {
                 }
                 st.focused = focused;
                 st.blink_since = Instant::now();
+                if st.nibbles.is_some() {
+                    st.focus_nibbles(st.nibbles_focused);
+                }
                 let blinks = cursor::effective(self.config.cursor_style, self.config.cursor_blink)
                     != CursorBlink::Off;
                 if st.minimal || blinks {

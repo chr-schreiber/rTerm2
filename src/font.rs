@@ -77,6 +77,12 @@ impl FontAtlas {
             Glyph { metrics, coverage }
         })
     }
+
+    /// `c` um `factor` skaliert gerastert (ohne Cache).
+    pub fn rasterize_scaled(&self, c: char, factor: f32) -> Glyph {
+        let (metrics, coverage) = self.font.rasterize(c, self.px * factor);
+        Glyph { metrics, coverage }
+    }
 }
 
 fn find_monospace() -> anyhow::Result<PathBuf> {

@@ -70,5 +70,6 @@ assets = [
     ["rterm2.desktop", "usr/share/applications/", "644"],
     ["README.md", "usr/share/doc/rterm2/", "644"],
     ["README.de.md", "usr/share/doc/rterm2/", "644"],
+    ["LICENSE.ft2-clone", "usr/share/doc/rterm2/", "644"],
     ["config.example.toml", "usr/share/doc/rterm2/", "644"],
 ]

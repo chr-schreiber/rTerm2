@@ -130,6 +130,14 @@ timeout = 10        # Minuten, 0 = nur per Tastenkürzel
 style = "random"
 
 
+# ─── Nibbles ────────────────────────────────────────────────────────────────
+#
+# Tempo des versteckten Spiels: "novice" (Standard), "average", "pro" oder "triton".
+
+[nibbles]
+speed = "novice"
+
+
 # ─── Links ──────────────────────────────────────────────────────────────────
 #
 # Ctrl+Klick (bzw. Copy-Mode o) öffnet URLs im Browser und Dateien im Dateimanager.
