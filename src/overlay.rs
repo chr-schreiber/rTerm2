@@ -3,6 +3,7 @@ use crate::font::FontAtlas;
 use crate::picker::{PickerTab, ThemePicker};
 use crate::pointer;
 use crate::renderer::{self, Canvas, CursorCell, Rect};
+use crate::screensaver::{self, Style};
 use crate::theme::{Rgb, Theme, ThemeLibrary};
 
 /// Maximal sichtbare Einträge in der Liste.
@@ -11,11 +12,13 @@ const MAX_ROWS: usize = 12;
 const HINT: &str = "Tab Reiter · ↑↓ wählen · tippen filtert · Enter übernehmen · Esc zurück";
 const POINTER_HINT: &str = "Tab Reiter · ↑↓ wählen · Enter übernehmen · Esc zurück";
 const CURSOR_HINT: &str = "Tab Reiter · ↑↓ Form · Leertaste Blinken · Enter übernehmen · Esc zurück";
+const SAVER_HINT: &str = "Tab Reiter · ↑↓ Art · +/− Wartezeit · Leertaste Vorschau · Enter · Esc";
 /// Reiter in der Kopfzeile
-const TABS: [(PickerTab, &str); 3] = [
+const TABS: [(PickerTab, &str); 4] = [
     (PickerTab::Theme, "Farbschema"),
     (PickerTab::Pointer, "Mauszeiger"),
     (PickerTab::Cursor, "Textcursor"),
+    (PickerTab::Saver, "Bildschirmschoner"),
 ];
 /// Innenabstand des Panels
 const PAD: usize = 8;
@@ -39,10 +42,11 @@ pub fn draw_theme_picker(
         .len()
         .clamp(1, MAX_ROWS)
         .max(PointerStyle::ALL.len())
-        .max(CursorStyle::ALL.len());
+        .max(CursorStyle::ALL.len())
+        .max(Style::ALL.len());
 
     // Breit genug für die Fußzeile (+2 Zeichen Luft), aber nie breiter als das Fenster
-    let hint_chars = [HINT, POINTER_HINT, CURSOR_HINT]
+    let hint_chars = [HINT, POINTER_HINT, CURSOR_HINT, SAVER_HINT]
         .iter()
         .map(|h| h.chars().count())
         .max()
@@ -101,6 +105,14 @@ pub fn draw_theme_picker(
             let blink_x = inner.x + inner.w.saturating_sub(blink.chars().count() * cw);
             renderer::draw_text(frame, inner, font, &blink, blink_x, text_y(0), ui.foreground);
         }
+        PickerTab::Saver => {
+            let wait = format!(
+                "Wartezeit: {}",
+                screensaver::timeout_label(picker.saver.timeout)
+            );
+            let wait_x = inner.x + inner.w.saturating_sub(wait.chars().count() * cw);
+            renderer::draw_text(frame, inner, font, &wait, wait_x, text_y(0), ui.foreground);
+        }
         PickerTab::Pointer => {}
     }
     frame.fill(inner, inner.x, inner.y + row_h, inner.w, 1, border);
@@ -110,6 +122,7 @@ pub fn draw_theme_picker(
         PickerTab::Theme => draw_themes(frame, inner, font, ui, lib, picker, list_top, rows),
         PickerTab::Pointer => draw_pointers(frame, inner, font, ui, picker, list_top),
         PickerTab::Cursor => draw_cursor_looks(frame, inner, font, ui, picker, list_top),
+        PickerTab::Saver => draw_savers(frame, inner, font, ui, picker, list_top),
     }
 
     // Fußzeile
@@ -118,6 +131,7 @@ pub fn draw_theme_picker(
         PickerTab::Theme => HINT,
         PickerTab::Pointer => POINTER_HINT,
         PickerTab::Cursor => CURSOR_HINT,
+        PickerTab::Saver => SAVER_HINT,
     };
     // Nur bei sehr schmalen Fenstern kürzen – dann sichtbar mit …
     let max = inner.w / cw.max(1);
@@ -312,5 +326,39 @@ fn draw_cursor_looks(
             bg: ui.background,
         };
         renderer::draw_cursor(frame, inner, font, ui, style, shape, at, 255);
+    }
+}
+
+/// Liste der Bildschirmschoner, je mit kurzer Beschreibung rechts.
+fn draw_savers(
+    frame: &mut dyn Canvas,
+    inner: Rect,
+    font: &mut FontAtlas,
+    ui: &Theme,
+    picker: &ThemePicker,
+    list_top: usize,
+) {
+    let (cw, ch) = (font.cell_w, font.cell_h);
+    let row_h = ch + 6;
+    let dim = ui.background.blend(ui.foreground, 150);
+    for (idx, style) in Style::ALL.into_iter().enumerate() {
+        let ry = list_top + idx * row_h;
+        let selected = idx == picker.saver.style;
+        let fg = if selected {
+            frame.fill(inner, inner.x, ry, inner.w, row_h, ui.selection);
+            ui.selection_text.unwrap_or(ui.foreground)
+        } else {
+            ui.foreground
+        };
+        let mark = if idx == picker.saver_original.style {
+            "● "
+        } else {
+            "  "
+        };
+        let (name, about) = style.label();
+        renderer::draw_text(frame, inner, font, &format!("{mark}{name}"), inner.x, ry + 3, fg);
+        let about_x = inner.x + inner.w.saturating_sub(about.chars().count() * cw + PAD);
+        let about_fg = if selected { fg } else { dim };
+        renderer::draw_text(frame, inner, font, about, about_x, ry + 3, about_fg);
     }
 }

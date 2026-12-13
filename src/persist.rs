@@ -47,9 +47,136 @@ pub fn save_top_level(config_path: &Path, key: &str, value: &str) -> std::io::Re
     std::fs::write(config_path, set_top_level_line(&text, key, value))
 }
 
+/// Ersetzt bzw. ergänzt `key = value` in der Sektion `[section]`; `value` ist schon TOML
+/// (`"melt"`, `10`). Ein Kommentar hinter dem alten Wert bleibt stehen. Fehlt die Sektion, kommt
+/// sie ans Ende; fehlt der Schlüssel, steht er gleich unter der Sektionszeile.
+pub fn set_section_line(text: &str, section: &str, key: &str, value: &str) -> String {
+    let header = format!("[{section}]");
+    let mut out: Vec<String> = Vec::new();
+    let mut in_section = false;
+    let mut header_at = None;
+    let mut replaced = false;
+    for line in text.lines() {
+        let trimmed = line.trim_start();
+        if trimmed.starts_with('[') {
+            in_section = strip_comment(trimmed).trim_end() == header;
+            if in_section && header_at.is_none() {
+                header_at = Some(out.len());
+            }
+        }
+        let is_key = trimmed
+            .strip_prefix(key)
+            .is_some_and(|rest| rest.trim_start().starts_with('='));
+        if in_section && is_key && !replaced {
+            let old = strip_comment(line);
+            let new_line = format!("{key} = {value}");
+            out.push(match line.get(old.len()..).filter(|c| !c.is_empty()) {
+                // Kommentar an derselben Spalte wie vorher, mindestens ein Leerzeichen Abstand
+                Some(comment) => {
+                    let hash = comment.trim_start();
+                    let old_col = old.chars().count() + comment.chars().count()
+                        - hash.chars().count();
+                    let col = old_col.max(new_line.chars().count() + 1);
+                    format!("{new_line:<col$}{hash}")
+                }
+                None => new_line,
+            });
+            replaced = true;
+        } else {
+            out.push(line.to_string());
+        }
+    }
+    if !replaced {
+        let new_line = format!("{key} = {value}");
+        match header_at {
+            Some(i) => out.insert(i + 1, new_line),
+            None => {
+                if out.last().is_some_and(|l| !l.trim().is_empty()) {
+                    out.push(String::new());
+                }
+                out.push(header);
+                out.push(new_line);
+            }
+        }
+    }
+    let mut result = out.join("\n");
+    result.push('\n');
+    result
+}
+
+/// Teil der Zeile vor einem `#`-Kommentar (Leerzeichen davor gehören zum Kommentar);
+/// `#` in Anführungszeichen zählt nicht.
+fn strip_comment(line: &str) -> &str {
+    let mut quoted = false;
+    let mut escaped = false;
+    for (i, c) in line.char_indices() {
+        match c {
+            _ if escaped => escaped = false,
+            '\\' if quoted => escaped = true,
+            '"' => quoted = !quoted,
+            '#' if !quoted => return line[..i].trim_end(),
+            _ => {}
+        }
+    }
+    line
+}
+
+/// Speichert `key = value` (schon TOML) in der Sektion `[section]` der Config-Datei.
+pub fn save_in_section(
+    config_path: &Path,
+    section: &str,
+    key: &str,
+    value: &str,
+) -> std::io::Result<()> {
+    let text = std::fs::read_to_string(config_path).unwrap_or_default();
+    if let Some(dir) = config_path.parent() {
+        std::fs::create_dir_all(dir)?;
+    }
+    std::fs::write(config_path, set_section_line(&text, section, key, value))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn section_replaces_and_keeps_comment() {
+        let cfg = "theme = \"Nord\"\n[screensaver]\ntimeout = 10        # Minuten\nstyle = \"random\"\n\n[links]\nstyle = \"x\"\n";
+        let cfg = set_section_line(cfg, "screensaver", "timeout", "5");
+        let cfg = set_section_line(&cfg, "screensaver", "style", "\"matrix\"");
+        assert_eq!(
+            cfg,
+            "theme = \"Nord\"\n[screensaver]\ntimeout = 5         # Minuten\nstyle = \"matrix\"\n\n[links]\nstyle = \"x\"\n"
+        );
+        // Neuer Wert länger als der alte: Kommentar rückt nach
+        assert_eq!(
+            set_section_line("[s]\nk = 1 # c\n", "s", "k", "120"),
+            "[s]\nk = 120 # c\n"
+        );
+        // `#` im String ist kein Kommentar
+        assert_eq!(
+            set_section_line("[s]\nk = \"a#b\"\n", "s", "k", "\"c\""),
+            "[s]\nk = \"c\"\n"
+        );
+    }
+
+    #[test]
+    fn section_or_key_missing() {
+        assert_eq!(
+            set_section_line("theme = \"Nord\"\n", "screensaver", "timeout", "0"),
+            "theme = \"Nord\"\n\n[screensaver]\ntimeout = 0\n"
+        );
+        assert_eq!(set_section_line("", "s", "k", "1"), "[s]\nk = 1\n");
+        assert_eq!(
+            set_section_line("[s] # x\nother = 2\n[t]\nk = 9\n", "s", "k", "1"),
+            "[s] # x\nk = 1\nother = 2\n[t]\nk = 9\n"
+        );
+        // Auskommentierte Zeile bleibt, der Schlüssel kommt dazu
+        assert_eq!(
+            set_section_line("[s]\n# k = 3\n", "s", "k", "1"),
+            "[s]\nk = 1\n# k = 3\n"
+        );
+    }
 
     #[test]
     fn replaces_existing_line() {

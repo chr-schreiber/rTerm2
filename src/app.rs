@@ -7,6 +7,7 @@ use alacritty_terminal::event::WindowSize;
 use alacritty_terminal::grid::{Dimensions, Scroll};
 use alacritty_terminal::index::Point;
 use alacritty_terminal::selection::{Selection, SelectionType};
+use alacritty_terminal::term::cell::Flags;
 use alacritty_terminal::term::search::Match;
 use alacritty_terminal::term::{ClipboardType, TermMode};
 use arboard::Clipboard;
@@ -34,10 +35,11 @@ use crate::mouse;
 use crate::overlay;
 use crate::pane::{self, Pane, PaneId};
 use crate::persist;
-use crate::picker::{PickerTab, ThemePicker};
+use crate::picker::{PickerTab, SaverChoice, ThemePicker};
 use crate::pointer::Pointers;
 use crate::poll::{self, PollSchedule};
 use crate::renderer::{self, Canvas, Frame, Highlights, Rect};
+use crate::screensaver::{self, Screensaver};
 use crate::tab::Tab;
 use crate::tabbar;
 use crate::theme::{Theme, ThemeLibrary};
@@ -58,6 +60,8 @@ pub enum UserEvent {
 
 /// Deckkraft, mit der inaktive Panes Richtung Hintergrund abgedunkelt werden (0 = aus).
 const INACTIVE_DIM: u8 = 70;
+/// So weit (logische Pixel) muss die Maus bewegt werden, um den Bildschirmschoner zu beenden.
+const SAVER_WAKE_DISTANCE: f64 = 12.0;
 
 type Surface = softbuffer::Surface<Arc<Window>, Arc<Window>>;
 
@@ -98,6 +102,8 @@ struct Scene<'a> {
     cursor_style: CursorStyle,
     /// Deckkraft des blinkenden Textcursors (255 = voll)
     cursor_alpha: u8,
+    /// Laufender Bildschirmschoner – liegt über allem
+    saver: Option<&'a Screensaver>,
 }
 
 /// Was der Copy-Mode zum Zeichnen braucht.
@@ -216,6 +222,102 @@ fn paint(canvas: &mut dyn Canvas, font: &mut FontAtlas, s: &Scene) {
     if let Some((picker, lib)) = s.picker {
         overlay::draw_theme_picker(canvas, s.full, font, s.theme, lib, picker);
     }
+
+    if let Some(saver) = s.saver {
+        saver.draw(canvas, font, s.theme);
+    }
+}
+
+/// Bildschirmschoner für ein Fenster; der Zerfall bekommt dazu alle sichtbaren Zellen.
+fn saver_for(
+    st: &WindowState,
+    kind: screensaver::Kind,
+    theme: &Theme,
+    padding: usize,
+) -> Screensaver {
+    let area = st.content_area();
+    let (panes, dividers) = st.tab().layout(area);
+    let pieces = if kind == screensaver::Kind::Melt {
+        melt_pieces(st.tab(), &panes, &st.font, theme, padding)
+    } else {
+        Vec::new()
+    };
+    Screensaver::new(
+        kind,
+        screensaver::Setup {
+            full: st.full_area(),
+            area,
+            cell: (st.font.cell_w, st.font.cell_h),
+            katakana: st.font.has_glyph('\u{ff71}'),
+            pieces,
+            dividers,
+        },
+    )
+}
+
+/// Sichtbare Zellen mit Zeichen oder eigenem Hintergrund – genau dort und in den Farben, wie
+/// `renderer::draw_terminal` und `paint_panes` sie zeichnen (inaktive Panes abgedunkelt).
+fn melt_pieces(
+    tab: &Tab,
+    panes: &[(PaneId, Rect)],
+    font: &FontAtlas,
+    theme: &Theme,
+    padding: usize,
+) -> Vec<screensaver::Piece> {
+    let (cw, ch) = (font.cell_w, font.cell_h);
+    let multiple = panes.len() > 1;
+    let mut pieces = Vec::new();
+    for (id, rect) in panes {
+        let Some(pane) = tab.panes.get(id) else {
+            continue;
+        };
+        let dim = if multiple && *id != tab.focused {
+            INACTIVE_DIM
+        } else {
+            0
+        };
+        let inner = rect.inset(padding);
+        let term = pane.term.lock();
+        let lines = term.screen_lines() as i32;
+        let content = term.renderable_content();
+        let offset = content.display_offset as i32;
+        for indexed in content.display_iter {
+            let row = indexed.point.line.0 + offset;
+            let cell = indexed.cell;
+            if row < 0
+                || row >= lines
+                || cell
+                    .flags
+                    .intersects(Flags::WIDE_CHAR_SPACER | Flags::LEADING_WIDE_CHAR_SPACER)
+            {
+                continue;
+            }
+            let (mut fg, mut bg) = (theme.resolve(cell.fg), theme.resolve(cell.bg));
+            if cell.flags.contains(Flags::INVERSE) {
+                std::mem::swap(&mut fg, &mut bg);
+            }
+            let c = (cell.c != ' ' && cell.c != '\0' && !cell.flags.contains(Flags::HIDDEN))
+                .then_some(cell.c);
+            let bg = (bg != theme.background).then_some(bg);
+            if c.is_none() && bg.is_none() {
+                continue;
+            }
+            let w = if cell.flags.contains(Flags::WIDE_CHAR) {
+                2 * cw
+            } else {
+                cw
+            };
+            pieces.push(screensaver::Piece {
+                x: inner.x + indexed.point.column.0 * cw,
+                y: inner.y + row as usize * ch,
+                w,
+                c,
+                fg: fg.blend(theme.background, dim),
+                bg: bg.map(|b| b.blend(theme.background, dim)),
+            });
+        }
+    }
+    pieces
 }
 
 fn paint_panes(canvas: &mut dyn Canvas, font: &mut FontAtlas, s: &Scene) {
@@ -345,6 +447,10 @@ struct WindowState {
     blink_alpha: u8,
     /// Röhre geht an bzw. aus (Ctrl+Shift+R), seit wann – nur mit GPU
     tube: Option<(crt::TubeKind, Instant)>,
+    /// Laufender Bildschirmschoner (Ctrl+Shift+S oder nach `[screensaver] timeout`)
+    saver: Option<Screensaver>,
+    /// Mausposition beim ersten Ereignis nach dessen Start – erst eine deutliche Bewegung weckt
+    saver_anchor: Option<(f64, f64)>,
 }
 
 /// Was die Maus gerade tut.
@@ -386,7 +492,9 @@ impl WindowState {
     }
 
     fn apply_cursor(&self) {
-        self.window.set_cursor_visible(!self.cell_pointer());
+        let saver = self.saver.as_ref().is_some_and(|s| !s.waking());
+        self.window
+            .set_cursor_visible(!self.cell_pointer() && !saver);
         match &self.pointers {
             Some(p) => self.window.set_cursor(p.cursor(self.mouse.icon)),
             None => self.window.set_cursor(self.mouse.icon),
@@ -617,6 +725,8 @@ pub struct App {
     crt_on: bool,
     /// Tipp-Effekte an (Ctrl+Shift+X)
     fx_on: bool,
+    /// Letzte Tastatur- oder Mauseingabe (für den Bildschirmschoner)
+    last_input: Instant,
 }
 
 impl App {
@@ -660,6 +770,7 @@ impl App {
             poll: PollSchedule::default(),
             crt_on,
             fx_on,
+            last_input: Instant::now(),
         }
     }
 
@@ -705,27 +816,119 @@ impl App {
         st.window.request_redraw();
     }
 
-    /// Laufende Effekte und Röhre an/aus weiterrechnen. `true`: es läuft noch etwas
-    /// (nächstes Bild planen).
-    fn animate(&mut self, now: Instant) -> bool {
-        let mut running = false;
+    /// Laufende Effekte, Röhre an/aus und Bildschirmschoner weiterrechnen.
+    /// Gibt zurück, wann das nächste Bild fällig ist (`None`: nichts läuft).
+    fn animate(&mut self, now: Instant) -> Option<Instant> {
+        let mut next: Option<Instant> = None;
+        let mut frame_in = |d: Duration| {
+            let at = now + d;
+            next = Some(next.map_or(at, |n| n.min(at)));
+        };
         for st in self.windows.values_mut().filter(|w| w.fx.active()) {
             st.fx.tick(now);
             st.window.request_redraw();
-            running |= st.fx.active();
+            if st.fx.active() {
+                frame_in(effects::FRAME);
+            }
         }
         // Röhre an/aus; ist sie fertig, noch ein letztes Bild ohne sie
         for st in self.windows.values_mut() {
             if let Some((kind, since)) = st.tube {
                 st.window.request_redraw();
                 if crt::tube(kind, now.saturating_duration_since(since)).is_some() {
-                    running = true;
+                    frame_in(effects::FRAME);
                 } else {
                     st.tube = None;
                 }
             }
         }
-        running
+        // Bildschirmschoner; ist er aufgewacht, noch ein letztes Bild ohne ihn
+        for st in self.windows.values_mut() {
+            let Some(saver) = st.saver.as_mut() else {
+                continue;
+            };
+            saver.tick(now);
+            if saver.finished() {
+                st.saver = None;
+                st.window.request_redraw();
+            } else if let Some(d) = saver.frame() {
+                st.window.request_redraw();
+                frame_in(d);
+            }
+        }
+        next
+    }
+
+    /// Bildschirmschoner in allen Fenstern starten (überall derselbe).
+    fn start_screensaver(&mut self, kind: screensaver::Kind) {
+        log::info!("Bildschirmschoner: {kind:?}");
+        let padding = self.config.padding as usize;
+        for st in self.windows.values_mut() {
+            st.saver = Some(saver_for(st, kind, &self.theme, padding));
+            st.saver_anchor = None;
+            st.apply_cursor();
+            st.window.request_redraw();
+        }
+    }
+
+    /// Läuft ein Bildschirmschoner (und wacht nicht schon auf)?
+    fn saver_running(&self) -> bool {
+        self.windows
+            .values()
+            .any(|w| w.saver.as_ref().is_some_and(|s| !s.waking()))
+    }
+
+    /// Eingabe: Leerlauf-Uhr zurücksetzen und laufende Bildschirmschoner wecken.
+    /// `true`: einer lief – die Eingabe hat nur geweckt.
+    fn wake_screensaver(&mut self) -> bool {
+        self.last_input = Instant::now();
+        let mut woke = false;
+        for st in self.windows.values_mut() {
+            if let Some(saver) = st.saver.as_mut().filter(|s| !s.waking()) {
+                saver.wake();
+                st.apply_cursor();
+                st.window.request_redraw();
+                woke = true;
+            }
+        }
+        woke
+    }
+
+    /// Tastatur und Maus für den Bildschirmschoner: Leerlauf-Uhr und Aufwachen.
+    /// `true`: das Ereignis hat nur geweckt und geht nicht weiter (auch nicht an das Terminal).
+    fn screensaver_input(&mut self, wid: WindowId, event: &WindowEvent) -> bool {
+        match event {
+            WindowEvent::KeyboardInput { event, .. } if event.state == ElementState::Pressed => {
+                if self.saver_running() {
+                    // Gehaltene Tasten (Wiederholung) wecken nicht, gehen aber auch nicht durch
+                    return event.repeat || self.wake_screensaver();
+                }
+                self.last_input = Instant::now();
+                false
+            }
+            WindowEvent::MouseInput {
+                state: ElementState::Pressed,
+                ..
+            }
+            | WindowEvent::MouseWheel { .. }
+            | WindowEvent::Ime(Ime::Commit(_)) => self.wake_screensaver(),
+            WindowEvent::CursorMoved { position, .. } => {
+                self.last_input = Instant::now();
+                let Some(st) = self.windows.get_mut(&wid) else {
+                    return false;
+                };
+                if !st.saver.as_ref().is_some_and(|s| !s.waking()) {
+                    return false;
+                }
+                let p = (position.x, position.y);
+                let (ax, ay) = *st.saver_anchor.get_or_insert(p);
+                if (p.0 - ax).hypot(p.1 - ay) > SAVER_WAKE_DISTANCE * st.window.scale_factor() {
+                    self.wake_screensaver();
+                }
+                false
+            }
+            _ => false,
+        }
     }
 
     /// GPU-Backend für ein neues Fenster; `Err` → Aufrufer entscheidet über den CPU-Rückfall.
@@ -835,7 +1038,8 @@ impl App {
     }
 
     /// Tastatur, solange die Auswahl offen ist: Vorschau sofort, Enter übernimmt, Esc setzt zurück.
-    /// Tab/→ bzw. Shift+Tab/← wechselt zwischen den Reitern Farbschema, Mauszeiger und Textcursor.
+    /// Tab/→ bzw. Shift+Tab/← wechselt zwischen den Reitern Farbschema, Mauszeiger, Textcursor und
+    /// Bildschirmschoner.
     fn picker_key(&mut self, event_loop: &ActiveEventLoop, wid: WindowId, event: &KeyEvent) {
         enum Outcome {
             Stay,
@@ -855,6 +1059,7 @@ impl App {
             PickerTab::Theme => 0,
             PickerTab::Pointer => PointerStyle::ALL.len(),
             PickerTab::Cursor => CursorStyle::ALL.len(),
+            PickerTab::Saver => screensaver::Style::ALL.len(),
         };
         // Zeile hoch/runter im aktiven Reiter
         let step = |picker: &mut ThemePicker, delta: isize| {
@@ -865,6 +1070,8 @@ impl App {
             }
         };
         let mut outcome = Outcome::Stay;
+        let mut preview = false;
+        let saver_tab = picker.tab == PickerTab::Saver;
         match &event.logical_key {
             Key::Named(NamedKey::Tab) => picker.switch_tab(!shift),
             Key::Named(NamedKey::ArrowRight) => picker.switch_tab(true),
@@ -880,6 +1087,14 @@ impl App {
             Key::Named(NamedKey::Backspace) if !on_list => picker.pop(),
             Key::Named(NamedKey::Space) if picker.tab == PickerTab::Cursor => {
                 picker.cycle_blink(CursorBlink::ALL.len())
+            }
+            // Bildschirmschoner: Vorschau, +/− Wartezeit (auch = für + ohne Shift, Ziffernblock)
+            Key::Named(NamedKey::Space) if saver_tab => preview = true,
+            Key::Character(c) if saver_tab && matches!(c.as_str(), "+" | "=") => {
+                picker.step_timeout(true)
+            }
+            Key::Character(c) if saver_tab && matches!(c.as_str(), "-" | "−") => {
+                picker.step_timeout(false)
             }
             Key::Character(c) if ctrl => match c.to_lowercase().as_str() {
                 "p" | "k" => step(picker, -1),
@@ -907,6 +1122,14 @@ impl App {
             CursorStyle::ALL[picker.cursor_style_original],
             CursorBlink::ALL[picker.cursor_blink_original],
         );
+        let saver = (
+            screensaver::Style::ALL[picker.saver.style],
+            picker.saver.timeout,
+        );
+        let saver_original = (
+            screensaver::Style::ALL[picker.saver_original.style],
+            picker.saver_original.timeout,
+        );
 
         match outcome {
             Outcome::Stay => {
@@ -915,6 +1138,10 @@ impl App {
                 }
                 self.set_pointer(event_loop, pointer);
                 self.set_cursor_look(look.0, look.1);
+                self.set_screensaver(saver.0, saver.1);
+                if preview {
+                    self.start_screensaver(saver.0.pick());
+                }
             }
             Outcome::Apply => {
                 self.picker = None;
@@ -928,12 +1155,17 @@ impl App {
                 if look != look_original {
                     self.save_cursor_look();
                 }
+                self.set_screensaver(saver.0, saver.1);
+                if saver != saver_original {
+                    self.save_screensaver();
+                }
             }
             Outcome::Cancel => {
                 self.picker = None;
                 self.set_theme(original);
                 self.set_pointer(event_loop, pointer_original);
                 self.set_cursor_look(look_original.0, look_original.1);
+                self.set_screensaver(saver_original.0, saver_original.1);
             }
         }
         if let Some(w) = self.windows.get(&wid) {
@@ -984,6 +1216,29 @@ impl App {
         }
     }
 
+    /// Art und Wartezeit (Minuten) des Bildschirmschoners; die Leerlauf-Uhr läuft weiter.
+    fn set_screensaver(&mut self, style: screensaver::Style, timeout: f32) {
+        self.config.screensaver.style = style;
+        self.config.screensaver.timeout = timeout;
+    }
+
+    /// Merkt sich Art und Wartezeit des Bildschirmschoners in der config.toml (`[screensaver]`).
+    fn save_screensaver(&self) {
+        let Some(path) = Config::path() else { return };
+        let style = self.config.screensaver.style.key();
+        let timeout = screensaver::toml_number(self.config.screensaver.timeout);
+        let saved =
+            persist::save_in_section(&path, "screensaver", "style", &format!("\"{style}\""))
+                .and_then(|()| persist::save_in_section(&path, "screensaver", "timeout", &timeout));
+        match saved {
+            Ok(()) => log::info!(
+                "Bildschirmschoner „{style}“, {timeout} min in {} gespeichert",
+                path.display()
+            ),
+            Err(e) => log::error!("Config schreiben ({}): {e}", path.display()),
+        }
+    }
+
     /// Textcursor blinken lassen: Fenster mit Fokus neu zeichnen, wenn sich die Deckkraft ändert.
     /// Gibt den nächsten Zeitpunkt zurück, zu dem das wieder nötig ist.
     fn blink_cursors(&mut self, now: Instant) -> Option<Instant> {
@@ -992,7 +1247,11 @@ impl App {
             return None;
         }
         let mut next: Option<Instant> = None;
-        for st in self.windows.values().filter(|w| w.focused) {
+        for st in self
+            .windows
+            .values()
+            .filter(|w| w.focused && w.saver.is_none())
+        {
             let blinking = {
                 let term = st.tab().focused_pane().term.lock();
                 term.cursor_style().blinking && term.mode().contains(TermMode::SHOW_CURSOR)
@@ -1123,6 +1382,8 @@ impl App {
             blink_since: Instant::now(),
             blink_alpha: 255,
             tube: None,
+            saver: None,
+            saver_anchor: None,
         };
         st.load_pointers(event_loop, self.config.pointer);
         self.windows.insert(st.window.id(), st);
@@ -1257,6 +1518,7 @@ impl App {
                     w.window.request_redraw();
                 }
             }
+            Action::Screensaver => self.start_screensaver(self.config.screensaver.style.pick()),
             Action::ThemePicker => {
                 let names = self.themes.names();
                 let pointer = PointerStyle::ALL
@@ -1273,9 +1535,16 @@ impl App {
                         .position(|&b| b == self.config.cursor_blink)
                         .unwrap_or(0),
                 );
+                let saver = SaverChoice {
+                    style: screensaver::Style::ALL
+                        .iter()
+                        .position(|&s| s == self.config.screensaver.style)
+                        .unwrap_or(0),
+                    timeout: self.config.screensaver.timeout,
+                };
                 self.picker = Some((
                     wid,
-                    ThemePicker::new(&names, self.theme_idx, pointer, look),
+                    ThemePicker::new(&names, self.theme_idx, pointer, look, saver),
                 ));
                 st.window.request_redraw();
             }
@@ -1941,6 +2210,7 @@ impl App {
             fx: &st.fx,
             cursor_style: self.config.cursor_style,
             cursor_alpha,
+            saver: st.saver.as_ref(),
         };
         let font = &mut st.font;
 
@@ -2083,8 +2353,18 @@ impl ApplicationHandler<UserEvent> for App {
         }
         use winit::event_loop::ControlFlow;
         let mut next = self.poll.next();
-        if self.animate(now) {
-            let frame = now + effects::FRAME;
+        // Bildschirmschoner nach der eingestellten Zeit ohne Tastatur- und Mauseingabe
+        if let Some(timeout) = self.config.screensaver.timeout() {
+            if !self.windows.values().any(|w| w.saver.is_some()) {
+                let at = self.last_input + timeout;
+                if now >= at {
+                    self.start_screensaver(self.config.screensaver.style.pick());
+                } else {
+                    next = Some(next.map_or(at, |n| n.min(at)));
+                }
+            }
+        }
+        if let Some(frame) = self.animate(now) {
             next = Some(next.map_or(frame, |at| at.min(frame)));
         }
         if let Some(at) = self.blink_cursors(now) {
@@ -2108,6 +2388,9 @@ impl ApplicationHandler<UserEvent> for App {
 
     fn window_event(&mut self, event_loop: &ActiveEventLoop, wid: WindowId, event: WindowEvent) {
         let padding = self.config.padding;
+        if self.screensaver_input(wid, &event) {
+            return;
+        }
         let Some(st) = self.windows.get_mut(&wid) else {
             return;
         };
@@ -2117,6 +2400,13 @@ impl ApplicationHandler<UserEvent> for App {
             WindowEvent::Resized(_) => {
                 st.maximized = st.window.is_maximized();
                 st.relayout(padding);
+                // Bildschirmschoner an die neue Größe anpassen (beim Aufwachen: gleich weg)
+                if let Some(kind) = st.saver.as_ref().map(|s| (s.kind(), s.waking())) {
+                    st.saver = match kind {
+                        (kind, false) => Some(saver_for(st, kind, &self.theme, padding as usize)),
+                        (_, true) => None,
+                    };
+                }
             }
 
             WindowEvent::ScaleFactorChanged { scale_factor, .. } => {

@@ -112,6 +112,24 @@ particles = 1.0     # Funken, Explosionen, Laser (Menge)
 letters = true      # Backspace schleudert das Zeichen weg
 
 
+# ─── Bildschirmschoner ──────────────────────────────────────────────────────
+#
+# Deckt alle Fenster ab – nach `timeout` Minuten ohne Tastatur- und Mauseingabe
+# (Ausgaben der Programme zählen nicht) oder sofort mit Ctrl+Shift+S.
+# Jede Taste, ein Klick, das Mausrad oder eine deutliche Mausbewegung beendet ihn;
+# die Taste geht nicht an das Programm im Terminal.
+#   "melt"      = der Text zerbröselt und türmt sich unten auf, beim Aufwachen fliegt er zurück
+#   "matrix"    = fallende Zeichenkolonnen im Grün des Farbschemas
+#   "starfield" = Flug durch den Weltraum
+#   "random"    = jedes Mal ein anderer (Standard)
+# Auswahl zur Laufzeit mit Ctrl+Shift+P (Reiter „Bildschirmschoner“) – Enter schreibt
+# die beiden Zeilen hier um.
+
+[screensaver]
+timeout = 10        # Minuten, 0 = nur per Tastenkürzel
+style = "random"
+
+
 # ─── Links ──────────────────────────────────────────────────────────────────
 #
 # Ctrl+Klick (bzw. Copy-Mode o) öffnet URLs im Browser und Dateien im Dateimanager.
@@ -183,3 +201,4 @@ font_reset = "ctrl+0"
 theme_picker = "ctrl+shift+p"
 toggle_crt = "ctrl+shift+r"
 toggle_effects = "ctrl+shift+x"
+screensaver = "ctrl+shift+s"

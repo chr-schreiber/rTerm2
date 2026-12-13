@@ -10,7 +10,7 @@ iTerm2-inspired terminal emulator for Linux (X11 and Wayland) and macOS, written
 
 - **Windows, tabs and split panes** via keyboard shortcuts, modeled after iTerm2
 - **Keyboard pane navigation** (Ctrl+Shift+H/J/K/L), pane zoom, resizable dividers
-- **Prefpane** (Ctrl+Shift+P) with live preview: color scheme, mouse pointer and text cursor
+- **Prefpane** (Ctrl+Shift+P) with live preview: color scheme, mouse pointer, text cursor and screensaver
 - **Color schemes:** 12 built-in, any `.itermcolors` file
 - **Retro mouse pointers:** C64, MS-DOS, Amiga Workbench 1.3/3.1, Atari ST, Classic Mac OS, OS/2 Warp
 - **Text cursors:** block, beam, underline or retro (C64, MS-DOS, AmigaShell, Atari ST, Classic Mac, Apple IIe, ZX Spectrum) – steady, blinking, smoothly pulsing or blinking at the original rate
@@ -18,6 +18,7 @@ iTerm2-inspired terminal emulator for Linux (X11 and Wayland) and macOS, written
 - **Scrollback search** and a vim-style **copy mode** – select and copy text without a mouse
 - **CRT filter** (Ctrl+Shift+R): curved glass, scanlines, glow – like an old tube monitor, switched on and off like an old TV
 - **Typing effects** (Ctrl+Shift+X) inspired by [TEXTREME](https://github.com/cis-ash/TEXTREME): screen shake, color flash, sparks, laser on Enter, deleted characters fly away – switching on sends a stadium wave through the text
+- **Screensaver** (Ctrl+Shift+S or after 10 minutes without input): the text crumbles and piles up at the bottom, Matrix rain or a starfield
 - **Clickable links** like in iTerm2: URLs, file paths and OSC 8 hyperlinks – Ctrl+click or from copy mode
 - **Markdown viewer `mdv`:** Ctrl+click on a `.md` file shows it rendered in a new pane – or run `mdv README.md` in any terminal
 - **OSC 52 clipboard:** copying in tmux, vim or over SSH lands in the local clipboard (Linux and macOS)
@@ -129,9 +130,10 @@ size = 14.0
 | Zoom pane / restore | Ctrl+Shift+Enter | ⇧⌘↩ |
 | Scroll back | Shift+PageUp/PageDown, mouse wheel | |
 | Copy / paste | Ctrl+Shift+C / Ctrl+Shift+V | ⌘C / ⌘V |
-| Prefpane: color scheme, mouse pointer, text cursor | Ctrl+Shift+P | ⌘, |
+| Prefpane: color scheme, mouse pointer, text cursor, screensaver | Ctrl+Shift+P | ⌘, |
 | CRT filter on / off | Ctrl+Shift+R | |
 | Typing effects on / off | Ctrl+Shift+X | |
+| Screensaver | Ctrl+Shift+S | |
 | Search scrollback | Ctrl+Shift+F | ⌘F |
 | Copy mode | Ctrl+Shift+Space | ⇧⌘C |
 | Open link | Ctrl+click (macOS: ⌘+click too), in copy mode **o** | ⌘+click |
@@ -174,24 +176,26 @@ close_pane  = "none"                          # disable the action
 
 Modifiers: `ctrl`, `shift`, `alt`, `altgr`, `super`. Keys: letters/digits/characters, `plus`, `minus`, `equal`, `enter`, `tab`, `space`, `escape`, `backspace`, `delete`, `insert`, `home`, `end`, `pageup`, `pagedown`, `left`, `right`, `up`, `down`, `f1`–`f12`. If a shortcut is already bound to another action, the config entry wins. Errors (unknown action or key) are reported at startup.
 
-Actions: `new_window`, `new_tab`, `next_tab`, `prev_tab`, `select_tab_1` … `select_tab_9`, `split_right`, `split_down`, `close_pane`, `toggle_zoom`, `focus_left/right/up/down`, `resize_left/right/up/down`, `scroll_page_up`, `scroll_page_down`, `copy`, `paste`, `font_bigger`, `font_smaller`, `font_reset`, `theme_picker`, `toggle_crt`, `toggle_effects`, `search`, `copy_mode`.
+Actions: `new_window`, `new_tab`, `next_tab`, `prev_tab`, `select_tab_1` … `select_tab_9`, `split_right`, `split_down`, `close_pane`, `toggle_zoom`, `focus_left/right/up/down`, `resize_left/right/up/down`, `scroll_page_up`, `scroll_page_down`, `copy`, `paste`, `font_bigger`, `font_smaller`, `font_reset`, `theme_picker`, `toggle_crt`, `toggle_effects`, `screensaver`, `search`, `copy_mode`.
 
 To see how rterm2 interprets a key: `RUST_LOG=rterm2=debug rterm2`.
 
 ## Prefpane
 
-**Ctrl+Shift+P** opens the prefpane – fully keyboard-driven, every change is applied **live** right away. It has three tabs:
+**Ctrl+Shift+P** opens the prefpane – fully keyboard-driven, every change is applied **live** right away. It has four tabs:
 
 | Tab | What | Saved as |
 |---|---|---|
 | **Farbschema** | color scheme, with color swatches | `theme = "…"` |
 | **Mauszeiger** | [mouse pointer](#mouse-pointers), with a preview of each pointer | `pointer = "…"` |
 | **Textcursor** | [text cursor](#text-cursor), with a sample prompt | `cursor_style = "…"`, `cursor_blink = "…"` |
+| **Bildschirmschoner** | [screensaver](#screensaver) type and idle time | `[screensaver] style = "…"`, `timeout = …` |
 
 - **Tab** / **Shift+Tab** (or →/←): next / previous tab
 - ↑/↓ (or Ctrl+J/K, Ctrl+N/P), PageUp/PageDown, Home/End: select
 - color schemes: type to filter (fuzzy: "tn" finds "Tokyo Night"), Backspace deletes
 - text cursor: **Space** cycles the blinking (shown top right): like the original → steady → blinking → pulsing. Choosing another cursor resets it to "like the original".
+- screensaver: **+** / **−** changes the idle time (shown top right): off, 1, 2, 3, 5, 10, 15, 20, 30, 45, 60, 90, 120 minutes. **Space** previews the selected screensaver – any key ends the preview, the prefpane stays open.
 - **Enter** keeps everything and saves the changes to `config.toml` (comments and everything else are preserved)
 - **Esc** reverts all tabs to how they were when the prefpane was opened
 
@@ -288,6 +292,24 @@ flash = 0.5         # background flash
 particles = 1.0     # sparks, explosions, laser
 letters = true      # Backspace flings the character away
 ```
+
+## Screensaver
+
+After 10 minutes without keyboard or mouse input – output from programs doesn't count, so it also starts while a build is running – or right away with **Ctrl+Shift+S**, a screensaver covers all rTerm2 windows:
+
+- **Melt** (`melt`): the text crumbles character by character and piles up at the bottom of the window; once everything has landed, the pile erupts: the characters leap across the window in high arcs and stack up into a new pile – over and over. On wake-up everything flies back into place.
+- **Matrix** (`matrix`): falling columns of glyphs in the green of the color scheme (half-width katakana if the font has them).
+- **Starfield** (`starfield`): flying through space like the old DOS/Windows screensaver – fine dots, no trails.
+
+Any key, click, the mouse wheel or a clear mouse movement ends it – that key is not sent to the program. Works with the GPU and the CPU renderer, also combined with the CRT filter.
+
+```toml
+[screensaver]
+timeout = 10        # minutes without input, 0 = only via Ctrl+Shift+S
+style = "random"    # "random" (a different one each time), "melt", "matrix", "starfield"
+```
+
+Both can also be chosen in the [prefpane](#prefpane) (tab "Bildschirmschoner"), with a preview.
 
 ## Clipboard from programs (OSC 52)
 
@@ -387,6 +409,7 @@ Files in `src/` unless noted otherwise.
 | `input.rs` | winit key → name/modifiers, keys → escape sequences, Option key on macOS |
 | `theme.rs` | color schemes, built-in schemes, scheme library, `.itermcolors` import, 256-color palette |
 | `picker.rs` | state of the prefpane (tabs, filter, selection) – unit-tested |
+| `screensaver.rs` | screensaver: melt, Matrix, starfield – unit-tested |
 | `overlay.rs` | draws the prefpane (color schemes, mouse pointers, text cursors) |
 | `pointer.rs` | retro mouse pointers (C64, MS-DOS, Amiga, Atari ST, Mac, OS/2) as ASCII art |
 | `docs/previews.py` | generates `docs/pointers.png` and `docs/text-cursors.gif` from the pointer drawings (`pip install pillow`) |

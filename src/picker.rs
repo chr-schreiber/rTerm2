@@ -1,4 +1,5 @@
-//! Zustand der Auswahl (Ctrl+Shift+P) mit den Reitern Farbschema, Mauszeiger und Textcursor:
+//! Zustand der Auswahl (Ctrl+Shift+P) mit den Reitern Farbschema, Mauszeiger, Textcursor und
+//! Bildschirmschoner:
 //! Filter, Cursor, Ursprungswerte zum Zurücksetzen.
 //! Bewusst ohne Abhängigkeiten, damit die Logik unit-testbar ist.
 
@@ -21,10 +22,18 @@ pub enum PickerTab {
     Theme,
     Pointer,
     Cursor,
+    Saver,
 }
 
 impl PickerTab {
-    const ALL: [PickerTab; 3] = [Self::Theme, Self::Pointer, Self::Cursor];
+    const ALL: [PickerTab; 4] = [Self::Theme, Self::Pointer, Self::Cursor, Self::Saver];
+}
+
+/// Bildschirmschoner beim Öffnen: Art (Index in `screensaver::Style::ALL`) und Wartezeit (Minuten)
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct SaverChoice {
+    pub style: usize,
+    pub timeout: f32,
 }
 
 pub struct ThemePicker {
@@ -44,11 +53,20 @@ pub struct ThemePicker {
     /// Blinken des Textcursors (Index in `CursorBlink::ALL`), Leertaste schaltet weiter
     pub cursor_blink: usize,
     pub cursor_blink_original: usize,
+    /// Bildschirmschoner: ↑↓ Art, +/− Wartezeit
+    pub saver: SaverChoice,
+    pub saver_original: SaverChoice,
 }
 
 impl ThemePicker {
     /// `cursor`: Form und Blinken des Textcursors (Indizes)
-    pub fn new(names: &[&str], current: usize, pointer: usize, cursor: (usize, usize)) -> Self {
+    pub fn new(
+        names: &[&str],
+        current: usize,
+        pointer: usize,
+        cursor: (usize, usize),
+        saver: SaverChoice,
+    ) -> Self {
         let mut p = Self {
             tab: PickerTab::Theme,
             filter: String::new(),
@@ -60,6 +78,8 @@ impl ThemePicker {
             cursor_style_original: cursor.0,
             cursor_blink: cursor.1,
             cursor_blink_original: cursor.1,
+            saver,
+            saver_original: saver,
         };
         p.cursor = p
             .visible(names)
@@ -106,6 +126,7 @@ impl ThemePicker {
             PickerTab::Theme => return,
             PickerTab::Pointer => &mut self.pointer,
             PickerTab::Cursor => &mut self.cursor_style,
+            PickerTab::Saver => &mut self.saver.style,
         };
         let old = *v;
         *v = (*v as isize + delta).clamp(0, count as isize - 1) as usize;
@@ -117,6 +138,11 @@ impl ThemePicker {
     /// Nächste Blink-Art des Textcursors, im Kreis; `count`: Anzahl der Arten
     pub fn cycle_blink(&mut self, count: usize) {
         self.cursor_blink = (self.cursor_blink + 1) % count.max(1);
+    }
+
+    /// Wartezeit des Bildschirmschoners eine Stufe länger bzw. kürzer
+    pub fn step_timeout(&mut self, up: bool) {
+        self.saver.timeout = crate::screensaver::step_timeout(self.saver.timeout, up);
     }
 
     pub fn push(&mut self, c: char) {
@@ -149,6 +175,10 @@ mod tests {
         "Nord",
         "Tokyo Night",
     ];
+    const SAVER: SaverChoice = SaverChoice {
+        style: 0,
+        timeout: 10.0,
+    };
 
     #[test]
     fn fuzzy() {
@@ -161,7 +191,7 @@ mod tests {
 
     #[test]
     fn navigate_and_filter() {
-        let mut p = ThemePicker::new(&NAMES, 2, 0, (0, 0));
+        let mut p = ThemePicker::new(&NAMES, 2, 0, (0, 0), SAVER);
         assert_eq!(p.selected(&NAMES), Some(2));
         p.move_by(&NAMES, 10);
         assert_eq!(p.selected(&NAMES), Some(4));
@@ -183,7 +213,7 @@ mod tests {
 
     #[test]
     fn pointer_tab() {
-        let mut p = ThemePicker::new(&NAMES, 0, 1, (2, 0));
+        let mut p = ThemePicker::new(&NAMES, 0, 1, (2, 0), SAVER);
         assert_eq!(p.tab, PickerTab::Theme);
         p.move_choice(4, 1); // im Farbschema-Reiter wirkungslos
         assert_eq!((p.pointer, p.cursor_style), (1, 2));
@@ -215,14 +245,24 @@ mod tests {
         p.move_choice(10, 1);
         assert_eq!((p.cursor_style, p.cursor_blink), (9, 1));
         p.switch_tab(true);
+        assert_eq!(p.tab, PickerTab::Saver);
+        p.move_choice(4, 2);
+        p.step_timeout(true);
+        p.step_timeout(true);
+        assert_eq!(p.saver, SaverChoice { style: 2, timeout: 20.0 });
+        assert_eq!(p.saver_original, SAVER);
+        p.move_choice(4, 10);
+        assert_eq!(p.saver.style, 3);
+        assert_eq!(p.cursor_style, 9, "andere Reiter bleiben unberührt");
+        p.switch_tab(true);
         assert_eq!(p.tab, PickerTab::Theme);
         p.switch_tab(false);
-        assert_eq!(p.tab, PickerTab::Cursor);
+        assert_eq!(p.tab, PickerTab::Saver);
     }
 
     #[test]
     fn scrolling() {
-        let mut p = ThemePicker::new(&NAMES, 0, 0, (0, 0));
+        let mut p = ThemePicker::new(&NAMES, 0, 0, (0, 0), SAVER);
         assert_eq!(p.scroll_offset(3), 0);
         p.move_by(&NAMES, 4);
         assert_eq!(p.scroll_offset(3), 2);

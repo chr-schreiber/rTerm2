@@ -7,6 +7,7 @@ use serde::Deserialize;
 use crate::clipboard::Osc52;
 use crate::crt::CrtConfig;
 use crate::effects::EffectsConfig;
+use crate::screensaver::ScreensaverConfig;
 
 /// Konfiguration aus `~/.config/rterm2/config.toml`. Alle Felder sind optional.
 ///
@@ -39,6 +40,8 @@ pub struct Config {
     pub crt: CrtConfig,
     /// Tipp-Effekte wie TEXTREME (Wackeln, Blitz, Funken, fliegende Zeichen)
     pub effects: EffectsConfig,
+    /// Bildschirmschoner (Zerfall, Matrix, Sternenfeld)
+    pub screensaver: ScreensaverConfig,
     /// OSC 52: Zwischenablage für Programme im Terminal – "off", "copy", "paste", "copy-paste"
     pub osc52: Osc52,
     pub links: LinksConfig,
@@ -328,6 +331,7 @@ impl Default for Config {
             keybindings: HashMap::new(),
             crt: CrtConfig::default(),
             effects: EffectsConfig::default(),
+            screensaver: ScreensaverConfig::default(),
             osc52: Osc52::default(),
             links: LinksConfig::default(),
             decorations: Decorations::default(),

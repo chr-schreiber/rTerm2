@@ -66,6 +66,11 @@ impl FontAtlas {
         })
     }
 
+    /// Hat die Schrift ein eigenes Zeichen für `c` (sonst zeigt sie ein Ersatzkästchen)?
+    pub fn has_glyph(&self, c: char) -> bool {
+        self.font.lookup_glyph_index(c) != 0
+    }
+
     pub fn glyph(&mut self, c: char) -> &Glyph {
         self.cache.entry(c).or_insert_with(|| {
             let (metrics, coverage) = self.font.rasterize(c, self.px);

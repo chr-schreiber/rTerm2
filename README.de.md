@@ -10,7 +10,7 @@ Terminal-Emulator für Linux (X11 und Wayland) und macOS in Rust, inspiriert von
 
 - **Fenster, Tabs und Split Panes** per Tastenkürzel, angelehnt an iTerm2
 - **Pane-Wechsel per Tastatur** (Ctrl+Shift+H/J/K/L), Pane maximieren, Trennlinien verschieben
-- **Prefpane** (Ctrl+Shift+P) mit Live-Vorschau: Farbschema, Mauszeiger und Textcursor
+- **Prefpane** (Ctrl+Shift+P) mit Live-Vorschau: Farbschema, Mauszeiger, Textcursor und Bildschirmschoner
 - **Farbschemas:** 12 eingebaute, beliebige `.itermcolors`-Dateien
 - **Retro-Mauszeiger:** C64, MS-DOS, Amiga Workbench 1.3/3.1, Atari ST, Classic Mac OS, OS/2 Warp
 - **Textcursor:** Block, Balken, Unterstrich oder retro (C64, MS-DOS, AmigaShell, Atari ST, Classic Mac, Apple IIe, ZX Spectrum) – ruhig, blinkend, weich pulsierend oder im Originaltakt
@@ -18,6 +18,7 @@ Terminal-Emulator für Linux (X11 und Wayland) und macOS in Rust, inspiriert von
 - **Suche im Verlauf** und **Copy-Mode** (vim-artig) – Text markieren und kopieren ohne Maus
 - **CRT-Filter** (Ctrl+Shift+R): gewölbtes Glas, Scanlines, Leuchten – wie ein alter Röhrenmonitor, ein- und ausgeschaltet wie ein alter Fernseher
 - **Tipp-Effekte** (Ctrl+Shift+X) nach dem Vorbild von [TEXTREME](https://github.com/cis-ash/TEXTREME): Wackeln, Farbblitz, Funken, Laser bei Enter, gelöschte Zeichen fliegen weg – beim Einschalten läuft eine La-Ola-Welle durch den Text
+- **Bildschirmschoner** (Ctrl+Shift+S oder nach 10 Minuten ohne Eingabe): der Text zerbröselt und türmt sich unten auf, Matrix-Regen oder ein Sternenfeld
 - **Klickbare Links** wie in iTerm2: URLs, Dateipfade und OSC-8-Hyperlinks – Ctrl+Klick oder im Copy-Mode
 - **Markdown-Viewer `mdv`:** Ctrl+Klick auf eine `.md`-Datei zeigt sie gerendert in einer neuen Pane – oder `mdv README.md` in jedem Terminal
 - **Zwischenablage per OSC 52:** Kopieren in tmux, vim oder über SSH landet in der lokalen Zwischenablage (Linux und macOS)
@@ -129,9 +130,10 @@ size = 14.0
 | Pane maximieren / zurück | Ctrl+Shift+Enter | ⇧⌘↩ |
 | Zurückscrollen | Shift+PageUp/PageDown, Mausrad | |
 | Kopieren / Einfügen | Ctrl+Shift+C / Ctrl+Shift+V | ⌘C / ⌘V |
-| Prefpane: Farbschema, Mauszeiger, Textcursor | Ctrl+Shift+P | ⌘, |
+| Prefpane: Farbschema, Mauszeiger, Textcursor, Bildschirmschoner | Ctrl+Shift+P | ⌘, |
 | CRT-Filter an / aus | Ctrl+Shift+R | |
 | Tipp-Effekte an / aus | Ctrl+Shift+X | |
+| Bildschirmschoner | Ctrl+Shift+S | |
 | Im Verlauf suchen | Ctrl+Shift+F | ⌘F |
 | Copy-Mode | Ctrl+Shift+Space | ⇧⌘C |
 | Link öffnen | Ctrl+Klick (macOS: auch ⌘+Klick), im Copy-Mode **o** | ⌘+Klick |
@@ -174,24 +176,26 @@ close_pane  = "none"                          # Aktion abschalten
 
 Modifikatoren: `ctrl`, `shift`, `alt`, `altgr`, `super`. Tasten: Buchstaben/Ziffern/Zeichen, `plus`, `minus`, `equal`, `enter`, `tab`, `space`, `escape`, `backspace`, `delete`, `insert`, `home`, `end`, `pageup`, `pagedown`, `left`, `right`, `up`, `down`, `f1`–`f12`. Ist ein Kürzel schon einer anderen Aktion zugeordnet, gewinnt der Config-Eintrag. Fehler (unbekannte Aktion/Taste) werden beim Start gemeldet.
 
-Aktionen: `new_window`, `new_tab`, `next_tab`, `prev_tab`, `select_tab_1` … `select_tab_9`, `split_right`, `split_down`, `close_pane`, `toggle_zoom`, `focus_left/right/up/down`, `resize_left/right/up/down`, `scroll_page_up`, `scroll_page_down`, `copy`, `paste`, `font_bigger`, `font_smaller`, `font_reset`, `theme_picker`, `toggle_crt`, `toggle_effects`, `search`, `copy_mode`.
+Aktionen: `new_window`, `new_tab`, `next_tab`, `prev_tab`, `select_tab_1` … `select_tab_9`, `split_right`, `split_down`, `close_pane`, `toggle_zoom`, `focus_left/right/up/down`, `resize_left/right/up/down`, `scroll_page_up`, `scroll_page_down`, `copy`, `paste`, `font_bigger`, `font_smaller`, `font_reset`, `theme_picker`, `toggle_crt`, `toggle_effects`, `screensaver`, `search`, `copy_mode`.
 
 Welche Taste rterm2 wie sieht: `RUST_LOG=rterm2=debug rterm2`.
 
 ## Prefpane
 
-**Ctrl+Shift+P** öffnet das Prefpane – komplett per Tastatur, jede Änderung ist **sofort live** zu sehen. Es hat drei Reiter:
+**Ctrl+Shift+P** öffnet das Prefpane – komplett per Tastatur, jede Änderung ist **sofort live** zu sehen. Es hat vier Reiter:
 
 | Reiter | Was | Gespeichert als |
 |---|---|---|
 | **Farbschema** | Farbschema, mit Farbmustern | `theme = "…"` |
 | **Mauszeiger** | [Mauszeiger](#mauszeiger), mit Vorschau der Zeiger | `pointer = "…"` |
 | **Textcursor** | [Textcursor](#textcursor), mit Beispiel-Prompt | `cursor_style = "…"`, `cursor_blink = "…"` |
+| **Bildschirmschoner** | [Bildschirmschoner](#bildschirmschoner): Art und Wartezeit | `[screensaver] style = "…"`, `timeout = …` |
 
 - **Tab** / **Shift+Tab** (oder →/←): nächster / vorheriger Reiter
 - ↑/↓ (oder Ctrl+J/K, Ctrl+N/P), PageUp/PageDown, Home/End: wählen
 - Farbschemas: tippen filtert (unscharf, „tn“ findet „Tokyo Night“), Backspace löscht
 - Textcursor: die **Leertaste** schaltet das Blinken weiter (oben rechts angezeigt): wie im Original → ruhig → blinkt → pulsiert. Ein anderer Cursor blinkt wieder wie im Original.
+- Bildschirmschoner: **+** / **−** ändert die Wartezeit (oben rechts angezeigt): aus, 1, 2, 3, 5, 10, 15, 20, 30, 45, 60, 90, 120 Minuten. Die **Leertaste** zeigt den gewählten Bildschirmschoner zur Probe – eine beliebige Taste beendet die Vorschau, das Prefpane bleibt offen.
 - **Enter** übernimmt alles und speichert die Änderungen in der `config.toml` (Kommentare und Rest bleiben erhalten)
 - **Esc** setzt alle Reiter auf den Stand beim Öffnen zurück
 
@@ -288,6 +292,24 @@ flash = 0.5         # Farbblitz im Hintergrund
 particles = 1.0     # Funken, Explosionen, Laser
 letters = true      # Backspace schleudert das Zeichen weg
 ```
+
+## Bildschirmschoner
+
+Nach 10 Minuten ohne Tastatur- oder Mauseingabe – Ausgaben der Programme zählen nicht, er startet also auch während eines laufenden Builds – oder sofort mit **Ctrl+Shift+S** deckt ein Bildschirmschoner alle rTerm2-Fenster ab:
+
+- **Zerfall** (`melt`): der Text zerbröselt Zeichen für Zeichen und türmt sich unten im Fenster auf; liegt alles, bricht der Haufen aus: die Zeichen springen in hohem Bogen durchs Fenster und türmen sich zu einem neuen Haufen auf – immer wieder. Beim Aufwachen fliegt alles an seinen Platz zurück.
+- **Matrix** (`matrix`): fallende Zeichenkolonnen im Grün des Farbschemas (Halbbreiten-Katakana, wenn die Schrift sie hat).
+- **Sternenfeld** (`starfield`): Flug durch den Weltraum wie beim alten DOS-/Windows-Bildschirmschoner – feine Punkte ohne Leuchtspur.
+
+Jede Taste, ein Klick, das Mausrad oder eine deutliche Mausbewegung beendet ihn – die Taste geht nicht an das Programm. Funktioniert mit GPU- und CPU-Renderer, auch zusammen mit dem CRT-Filter.
+
+```toml
+[screensaver]
+timeout = 10        # Minuten ohne Eingabe, 0 = nur per Ctrl+Shift+S
+style = "random"    # "random" (jedes Mal ein anderer), "melt", "matrix", "starfield"
+```
+
+Beides ist auch im [Prefpane](#prefpane) wählbar (Reiter „Bildschirmschoner“), mit Vorschau.
 
 ## Zwischenablage aus Programmen (OSC 52)
 
@@ -387,6 +409,7 @@ Dateien in `src/`, sofern nicht anders angegeben.
 | `input.rs` | winit-Taste → Name/Modifikatoren, Tasten → Escape-Sequenzen, Option-Taste auf dem Mac |
 | `theme.rs` | Farbschema, eingebaute Schemas, Schema-Bibliothek, `.itermcolors`-Import, 256-Farben-Palette |
 | `picker.rs` | Zustand des Prefpanes (Reiter, Filter, Auswahl) – unit-getestet |
+| `screensaver.rs` | Bildschirmschoner: Zerfall, Matrix, Sternenfeld – unit-getestet |
 | `overlay.rs` | Zeichnet das Prefpane (Farbschemas, Mauszeiger, Textcursor) |
 | `pointer.rs` | Retro-Mauszeiger (C64, MS-DOS, Amiga, Atari ST, Mac, OS/2) als ASCII-Art |
 | `docs/previews.py` | erzeugt `docs/pointers.png` und `docs/text-cursors.gif` aus den Zeiger-Zeichnungen (`pip install pillow`) |

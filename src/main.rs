@@ -23,6 +23,7 @@ mod poll;
 mod procname;
 mod quad;
 mod renderer;
+mod screensaver;
 mod tab;
 mod tabbar;
 mod theme;
