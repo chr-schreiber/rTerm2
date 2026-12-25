@@ -1,3 +1,5 @@
+use std::ops::RangeInclusive;
+
 use crate::pane::PaneId;
 use crate::renderer::Rect;
 
@@ -29,6 +31,7 @@ pub struct Divider {
     pub parent: Rect,
     pub dir: SplitDir,
     pub path: Vec<bool>,
+    ratios: RangeInclusive<f32>,
 }
 
 impl Divider {
@@ -39,7 +42,7 @@ impl Divider {
             SplitDir::Down => (y, self.parent.y, self.parent.h),
         };
         let avail = len.saturating_sub(DIVIDER).max(1) as f64;
-        (((pos - start as f64) / avail) as f32).clamp(0.1, 0.9)
+        (((pos - start as f64) / avail) as f32).clamp(*self.ratios.start(), *self.ratios.end())
     }
 }
 
@@ -56,15 +59,62 @@ pub enum Node {
 
 impl Node {
     /// Zerlegt `rect` rekursiv: Rechteck je Pane + Rechtecke der Trennlinien.
-    pub fn layout(&self, rect: Rect, panes: &mut Vec<(PaneId, Rect)>, dividers: &mut Vec<Rect>) {
+    pub fn layout(
+        &self,
+        rect: Rect,
+        min_h: usize,
+        panes: &mut Vec<(PaneId, Rect)>,
+        dividers: &mut Vec<Rect>,
+    ) {
         match self {
             Node::Leaf(id) => panes.push((*id, rect)),
             Node::Split { dir, ratio, a, b } => {
-                let (ra, div, rb) = split_rect(rect, *dir, *ratio);
+                let limits = Self::split_ratios(rect, *dir, a, b, min_h);
+                let (ra, div, rb) =
+                    split_rect(rect, *dir, ratio.clamp(*limits.start(), *limits.end()));
                 dividers.push(div);
-                a.layout(ra, panes, dividers);
-                b.layout(rb, panes, dividers);
+                a.layout(ra, min_h, panes, dividers);
+                b.layout(rb, min_h, panes, dividers);
             }
+        }
+    }
+
+    fn min_height(&self, min_h: usize) -> usize {
+        match self {
+            Node::Leaf(_) => min_h,
+            Node::Split {
+                dir: SplitDir::Right,
+                a,
+                b,
+                ..
+            } => a.min_height(min_h).max(b.min_height(min_h)),
+            Node::Split {
+                dir: SplitDir::Down,
+                a,
+                b,
+                ..
+            } => a.min_height(min_h) + DIVIDER + b.min_height(min_h),
+        }
+    }
+
+    fn split_ratios(
+        rect: Rect,
+        dir: SplitDir,
+        a: &Node,
+        b: &Node,
+        min_h: usize,
+    ) -> RangeInclusive<f32> {
+        if dir == SplitDir::Right {
+            return 0.1..=0.9;
+        }
+        let avail = rect.h.saturating_sub(DIVIDER);
+        let (min_a, min_b) = (a.min_height(min_h), b.min_height(min_h));
+        if avail < min_a + min_b {
+            // Bei Platzmangel die verfügbare Höhe proportional zum Bedarf verteilen.
+            let ratio = min_a as f32 / (min_a + min_b) as f32;
+            ratio..=ratio
+        } else {
+            min_a as f32 / avail as f32..=(avail - min_b) as f32 / avail as f32
         }
     }
 
@@ -106,21 +156,38 @@ impl Node {
 
     /// Verschiebt die nächstgelegene passende Trennlinie über `target`.
     /// `delta` > 0 schiebt nach rechts bzw. unten.
-    pub fn resize(&mut self, target: PaneId, axis: SplitDir, delta: f32) -> bool {
-        self.resize_inner(target, axis, delta) == ResizeState::Done
+    pub fn resize(
+        &mut self,
+        rect: Rect,
+        min_h: usize,
+        target: PaneId,
+        axis: SplitDir,
+        delta: f32,
+    ) -> bool {
+        self.resize_inner(rect, min_h, target, axis, delta) == ResizeState::Done
     }
 
-    fn resize_inner(&mut self, target: PaneId, axis: SplitDir, delta: f32) -> ResizeState {
+    fn resize_inner(
+        &mut self,
+        rect: Rect,
+        min_h: usize,
+        target: PaneId,
+        axis: SplitDir,
+        delta: f32,
+    ) -> ResizeState {
         match self {
             Node::Leaf(id) if *id == target => ResizeState::Found,
             Node::Leaf(_) => ResizeState::NotFound,
             Node::Split { dir, ratio, a, b } => {
-                let mut r = a.resize_inner(target, axis, delta);
+                let limits = Self::split_ratios(rect, *dir, a, b, min_h);
+                let current = ratio.clamp(*limits.start(), *limits.end());
+                let (ra, _, rb) = split_rect(rect, *dir, current);
+                let mut r = a.resize_inner(ra, min_h, target, axis, delta);
                 if r == ResizeState::NotFound {
-                    r = b.resize_inner(target, axis, delta);
+                    r = b.resize_inner(rb, min_h, target, axis, delta);
                 }
                 if r == ResizeState::Found && *dir == axis {
-                    *ratio = (*ratio + delta).clamp(0.1, 0.9);
+                    *ratio = (current + delta).clamp(*limits.start(), *limits.end());
                     return ResizeState::Done;
                 }
                 r
@@ -129,26 +196,34 @@ impl Node {
     }
 
     /// Alle Trennlinien mit Pfad zum jeweiligen Split.
-    pub fn dividers(&self, rect: Rect) -> Vec<Divider> {
+    pub fn dividers(&self, rect: Rect, min_h: usize) -> Vec<Divider> {
         let mut out = Vec::new();
-        self.dividers_inner(rect, &mut Vec::new(), &mut out);
+        self.dividers_inner(rect, min_h, &mut Vec::new(), &mut out);
         out
     }
 
-    fn dividers_inner(&self, rect: Rect, path: &mut Vec<bool>, out: &mut Vec<Divider>) {
+    fn dividers_inner(
+        &self,
+        rect: Rect,
+        min_h: usize,
+        path: &mut Vec<bool>,
+        out: &mut Vec<Divider>,
+    ) {
         if let Node::Split { dir, ratio, a, b } = self {
-            let (ra, div, rb) = split_rect(rect, *dir, *ratio);
+            let ratios = Self::split_ratios(rect, *dir, a, b, min_h);
+            let (ra, div, rb) = split_rect(rect, *dir, ratio.clamp(*ratios.start(), *ratios.end()));
             out.push(Divider {
                 rect: div,
                 parent: rect,
                 dir: *dir,
                 path: path.clone(),
+                ratios,
             });
             path.push(false);
-            a.dividers_inner(ra, path, out);
+            a.dividers_inner(ra, min_h, path, out);
             path.pop();
             path.push(true);
-            b.dividers_inner(rb, path, out);
+            b.dividers_inner(rb, min_h, path, out);
             path.pop();
         }
     }
@@ -157,7 +232,7 @@ impl Node {
     pub fn set_ratio(&mut self, path: &[bool], r: f32) {
         if let Node::Split { ratio, a, b, .. } = self {
             match path.split_first() {
-                None => *ratio = r.clamp(0.1, 0.9),
+                None => *ratio = r,
                 Some((false, rest)) => a.set_ratio(rest, r),
                 Some((true, rest)) => b.set_ratio(rest, r),
             }
@@ -210,7 +285,8 @@ pub fn split_rect(r: Rect, dir: SplitDir, ratio: f32) -> (Rect, Rect, Rect) {
             (a, div, b)
         }
         SplitDir::Down => {
-            let avail = r.h.saturating_sub(DIVIDER);
+            let divider = r.h.min(DIVIDER);
+            let avail = r.h - divider;
             let ha = (avail as f32 * ratio).round() as usize;
             let a = Rect {
                 x: r.x,
@@ -222,11 +298,11 @@ pub fn split_rect(r: Rect, dir: SplitDir, ratio: f32) -> (Rect, Rect, Rect) {
                 x: r.x,
                 y: r.y + ha,
                 w: r.w,
-                h: DIVIDER,
+                h: divider,
             };
             let b = Rect {
                 x: r.x,
-                y: r.y + ha + DIVIDER,
+                y: r.y + ha + divider,
                 w: r.w,
                 h: avail - ha,
             };
@@ -297,7 +373,7 @@ mod tests {
         t.split(PaneId(0), SplitDir::Right, PaneId(1));
         t.split(PaneId(1), SplitDir::Down, PaneId(2));
         let (mut panes, mut divs) = (vec![], vec![]);
-        t.layout(r(0, 0, 201, 101), &mut panes, &mut divs);
+        t.layout(r(0, 0, 201, 101), 24, &mut panes, &mut divs);
         assert_eq!(divs.len(), 2);
         assert_eq!(panes[0].1, r(0, 0, 100, 101));
         assert_eq!(
@@ -320,8 +396,9 @@ mod tests {
         let mut t = Node::Leaf(PaneId(0));
         t.split(PaneId(0), SplitDir::Right, PaneId(1));
         t.split(PaneId(1), SplitDir::Down, PaneId(2));
-        let area = r(0, 0, 201, 101);
-        let divs = t.dividers(area);
+        let area = r(0, 0, 201, 401);
+        let min_h = 24;
+        let divs = t.dividers(area, min_h);
         assert_eq!(divs.len(), 2);
         assert_eq!(divs[0].path, Vec::<bool>::new());
         assert_eq!(divs[1].path, vec![true]);
@@ -329,12 +406,44 @@ mod tests {
 
         let ratio = divs[0].ratio_at(50.0, 0.0);
         assert!((ratio - 0.25).abs() < 1e-6);
+        assert_eq!(divs[0].ratio_at(0.0, 0.0), 0.1);
         t.set_ratio(&divs[0].path, ratio);
-        t.set_ratio(&divs[1].path, 0.0); // wird auf 0.1 begrenzt
-        let (mut panes, mut d) = (vec![], vec![]);
-        t.layout(area, &mut panes, &mut d);
-        assert_eq!(panes[0].1.w, 50);
-        assert_eq!(panes[1].1.h, 10);
+        for (y, compact) in [(0.0, 1), (401.0, 2)] {
+            t.set_ratio(&divs[1].path, divs[1].ratio_at(0.0, y));
+            let (mut panes, mut d) = (vec![], vec![]);
+            t.layout(area, min_h, &mut panes, &mut d);
+            assert_eq!(panes[0].1.w, 50);
+            assert_eq!(panes[compact].1.h, min_h);
+            assert_eq!(t.dividers(area, min_h)[1].rect, d[1]);
+        }
+    }
+
+    #[test]
+    fn resize_preserves_one_row_in_nested_panes() {
+        let mut t = Node::Leaf(PaneId(0));
+        t.split(PaneId(0), SplitDir::Down, PaneId(1));
+        t.split(PaneId(1), SplitDir::Down, PaneId(2));
+        let min_h = 24;
+        let area = r(0, 0, 201, 401);
+        for _ in 0..10 {
+            assert!(t.resize(area, min_h, PaneId(0), SplitDir::Down, 0.05));
+        }
+        let (mut panes, mut divs) = (vec![], vec![]);
+        t.layout(area, min_h, &mut panes, &mut divs);
+        assert_eq!(panes[1].1.h, min_h);
+        assert_eq!(panes[2].1.h, min_h);
+
+        assert!(t.resize(area, min_h, PaneId(0), SplitDir::Down, -0.05));
+        let (mut expanded, mut divs) = (vec![], vec![]);
+        t.layout(area, min_h, &mut expanded, &mut divs);
+        assert!(expanded[1].1.h > min_h);
+        assert!(expanded[2].1.h > min_h);
+
+        let tiny = r(0, 0, 201, 1);
+        let (mut panes, mut divs) = (vec![], vec![]);
+        t.layout(tiny, min_h, &mut panes, &mut divs);
+        assert!(panes.iter().all(|(_, rect)| rect.y + rect.h <= tiny.h));
+        assert!(divs.iter().all(|rect| rect.y + rect.h <= tiny.h));
     }
 
     #[test]
@@ -342,8 +451,9 @@ mod tests {
         let mut t = Node::Leaf(PaneId(0));
         t.split(PaneId(0), SplitDir::Right, PaneId(1));
         t.split(PaneId(1), SplitDir::Down, PaneId(2));
-        assert!(t.resize(PaneId(2), SplitDir::Right, 0.1));
-        assert!(t.resize(PaneId(2), SplitDir::Down, -0.1));
+        let area = r(0, 0, 201, 101);
+        assert!(t.resize(area, 24, PaneId(2), SplitDir::Right, 0.1));
+        assert!(t.resize(area, 24, PaneId(2), SplitDir::Down, -0.1));
         match &t {
             Node::Split { ratio, b, .. } => {
                 assert!((ratio - 0.6).abs() < 1e-6);

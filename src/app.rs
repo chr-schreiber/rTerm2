@@ -682,6 +682,7 @@ impl WindowState {
     fn relayout(&mut self, padding: u32) {
         let area = self.content_area();
         for tab in &mut self.tabs {
+            tab.min_pane_height = min_pane_height(&self.font, padding);
             let (panes, _) = tab.layout(area);
             for (id, rect) in panes {
                 let ws = grid_size(rect, &self.font, padding);
@@ -1541,12 +1542,13 @@ impl App {
             h: s.height as usize,
         };
         let pane = self.spawn_pane(grid_size(area, &font, self.config.padding))?;
+        let tab = Tab::new(pane, min_pane_height(&font, self.config.padding));
 
         let mut st = WindowState {
             window,
             backend,
             font,
-            tabs: vec![Tab::new(pane)],
+            tabs: vec![tab],
             active: 0,
             modifiers: ModifiersState::empty(),
             altgr: false,
@@ -1602,7 +1604,8 @@ impl App {
                 match self.spawn_pane(size) {
                     Ok(pane) => {
                         let st = self.windows.get_mut(&wid).unwrap();
-                        st.tabs.push(Tab::new(pane));
+                        st.tabs
+                            .push(Tab::new(pane, min_pane_height(&st.font, padding)));
                         st.active = st.tabs.len() - 1;
                         st.relayout(padding);
                         st.update_title();
@@ -1642,7 +1645,8 @@ impl App {
                 }
             }
             Action::ResizeSplit(dir) => {
-                if st.tab_mut().resize_split(dir) {
+                let area = st.content_area();
+                if st.tab_mut().resize_split(area, dir) {
                     st.relayout(padding);
                 }
             }
@@ -2534,6 +2538,11 @@ fn is_altgr_key(event: &KeyEvent) -> bool {
                 event.physical_key,
                 PhysicalKey::Code(KeyCode::AltLeft | KeyCode::AltRight)
             ))
+}
+
+/// Eine vollständige Terminalzeile plus oberer und unterer Innenabstand.
+fn min_pane_height(font: &FontAtlas, padding: u32) -> usize {
+    font.cell_h + 2 * padding as usize
 }
 
 /// Grid-Größe einer Pane, die das Pixel-Rechteck `rect` belegt.

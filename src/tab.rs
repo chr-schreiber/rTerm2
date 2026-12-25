@@ -8,19 +8,21 @@ use crate::renderer::Rect;
 pub struct Tab {
     pub panes: HashMap<PaneId, Pane>,
     tree: Node,
+    pub min_pane_height: usize,
     pub focused: PaneId,
     /// Fokussierte Pane füllt den ganzen Tab (iTerm2: ⇧⌘↩).
     pub zoomed: bool,
 }
 
 impl Tab {
-    pub fn new(pane: Pane) -> Self {
+    pub fn new(pane: Pane, min_pane_height: usize) -> Self {
         let id = pane.id;
         let mut panes = HashMap::new();
         panes.insert(id, pane);
         Self {
             panes,
             tree: Node::Leaf(id),
+            min_pane_height,
             focused: id,
             zoomed: false,
         }
@@ -32,7 +34,8 @@ impl Tab {
         if self.zoomed {
             panes.push((self.focused, area));
         } else {
-            self.tree.layout(area, &mut panes, &mut dividers);
+            self.tree
+                .layout(area, self.min_pane_height, &mut panes, &mut dividers);
         }
         (panes, dividers)
     }
@@ -46,7 +49,8 @@ impl Tab {
     pub fn split_rect(&self, dir: SplitDir, area: Rect) -> Rect {
         // split() hebt den Zoom auf → Layout ohne Zoom
         let (mut panes, mut dividers) = (Vec::new(), Vec::new());
-        self.tree.layout(area, &mut panes, &mut dividers);
+        self.tree
+            .layout(area, self.min_pane_height, &mut panes, &mut dividers);
         let rect = panes
             .into_iter()
             .find(|(id, _)| *id == self.focused)
@@ -120,7 +124,7 @@ impl Tab {
         if self.zoomed {
             Vec::new()
         } else {
-            self.tree.dividers(area)
+            self.tree.dividers(area, self.min_pane_height)
         }
     }
 
@@ -137,7 +141,7 @@ impl Tab {
     }
 
     /// Verschiebt die Trennlinie neben der fokussierten Pane.
-    pub fn resize_split(&mut self, dir: Direction) -> bool {
+    pub fn resize_split(&mut self, area: Rect, dir: Direction) -> bool {
         const STEP: f32 = 0.05;
         let (axis, delta) = match dir {
             Direction::Left => (SplitDir::Right, -STEP),
@@ -145,6 +149,9 @@ impl Tab {
             Direction::Up => (SplitDir::Down, -STEP),
             Direction::Down => (SplitDir::Down, STEP),
         };
-        !self.zoomed && self.tree.resize(self.focused, axis, delta)
+        !self.zoomed
+            && self
+                .tree
+                .resize(area, self.min_pane_height, self.focused, axis, delta)
     }
 }
